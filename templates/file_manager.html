@@ -60,7 +60,7 @@
                                 <form id="createFileForm" action="{{ url_for('create_file_route') }}" method="POST">
                                     <div class="input-group">
                                         <input type="text" class="form-control" name="file_name" placeholder="Enter file name">
-                                        <input type="hidden" name="current_path" value="{{ current_path }}">
+                                        <input type="hidden" name="current_path" value={{ current_path | tojson }}>
                                         <div class="input-group-append">
                                             <button type="submit" class="btn btn-primary">Create File</button>
                                         </div>
@@ -74,7 +74,7 @@
                                 <form id="createDirectoryForm" action="{{ url_for('create_directory_route') }}" method="POST">
                                     <div class="input-group">
                                         <input type="text" class="form-control" name="directory_name" placeholder="Enter directory name">
-                                        <input type="hidden" name="current_path" value="{{ current_path }}">
+                                        <input type="hidden" name="current_path" value={{ current_path | tojson }}>
                                         <div class="input-group-append">
                                             <button type="submit" class="btn btn-primary">Create Directory</button>
                                         </div>
@@ -150,6 +150,11 @@
                 }
             });
         });
+
+        function escapeHtml(value) {
+            return $('<div>').text(value === null || value === undefined ? '' : value).html()
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
 
         $(document).ready(function() {
             var dropZone = $('#dropZone');
@@ -247,11 +252,11 @@
                             if (response.existing_files.length > 0) {
                                 showReplaceModal(0, response.existing_files);
                             } else {
-                                uploadFiles(files, "{{ current_path }}", 0);
+                                uploadFiles(files, {{ current_path | tojson }}, 0);
                             }
                         } else {
                             $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                                Error checking files: ${response.error}
+                                Error checking files: ${escapeHtml(response.error)}
                                 <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                     <span aria-hidden="true">×</span>
                                 </button>
@@ -260,7 +265,7 @@
                     },
                     error: function(xhr) {
                         $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                            Error checking files: ${xhr.responseJSON?.error || 'Unknown error'}
+                            Error checking files: ${escapeHtml(xhr.responseJSON?.error || 'Unknown error')}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -271,7 +276,7 @@
 
             function showReplaceModal(index, existingFilesList) {
                 if (index >= existingFilesList.length || replaceAll) {
-                    uploadFiles(filesToUpload, "{{ current_path }}", 0);
+                    uploadFiles(filesToUpload, {{ current_path | tojson }}, 0);
                     return;
                 }
                 currentFileIndex = index;
@@ -283,14 +288,14 @@
 
             $('#replaceButton').on('click', function() {
                 $('#replaceModal').modal('hide');
-                uploadSingleFile(filesToUpload[currentFileIndex], "{{ current_path }}", true);
+                uploadSingleFile(filesToUpload[currentFileIndex], {{ current_path | tojson }}, true);
                 showReplaceModal(currentFileIndex + 1, currentExistingFiles);
             });
 
             $('#replaceAllButton').on('click', function() {
                 replaceAll = true;
                 $('#replaceModal').modal('hide');
-                uploadFiles(filesToUpload, "{{ current_path }}", 0);
+                uploadFiles(filesToUpload, {{ current_path | tojson }}, 0);
             });
 
             $('#skipButton').on('click', function() {
@@ -314,7 +319,7 @@
                     var isExisting = existingFiles.includes(files[i].relativePath);
                     var progressBarHtml = 
                         '<div class="mb-3" data-file-index="' + i + '">' +
-                        '<p class="mb-1"><strong>' + (isExisting ? '[Exists] ' : '') + 'Uploading: ' + (files[i].relativePath || files[i].name) + '</strong></p>' +
+                        '<p class="mb-1"><strong>' + (isExisting ? '[Exists] ' : '') + 'Uploading: ' + escapeHtml(files[i].relativePath || files[i].name) + '</strong></p>' +
                         '<div class="progress">' +
                         '<div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%;" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100">0%</div>' +
                         '</div>' +
@@ -337,7 +342,7 @@
 
                 $.ajax({
                     type: 'POST',
-                    url: '{{ url_for("file_manager", current_path=path) }}',
+                    url: '{{ url_for("file_manager", current_path=current_path) }}',
                     data: formData,
                     contentType: false,
                     processData: false,
@@ -373,7 +378,7 @@
                     fileInput.val('');
                     $.ajax({
                         type: 'POST',
-                        url: '{{ url_for("file_manager", current_path=path) }}',
+                        url: '{{ url_for("file_manager", current_path=current_path) }}',
                         data: { complete: true },
                         success: function(response) {
                             console.log('Upload completed');

@@ -1,5 +1,4 @@
 Flask
-flask-cors
 captcha
 Werkzeug
 patool

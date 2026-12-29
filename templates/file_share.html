@@ -140,23 +140,25 @@
         $('#file-table').on('click', '.view-btn', function(e) {
             e.preventDefault();
             var filename = $(this).closest('tr').find('td:first-child a').text();
-            var random_id_or_shared_url = "{{ random_id_or_shared_url }}";
-            var filepath = "{{ path2 }}/" + filename;
+            var random_id_or_shared_url = encodeURIComponent({{ random_id_or_shared_url | tojson }});
+            var filepath = ({{ path2 | tojson }} + '/' + filename).replace(/^\/+/, '')
+                .split('/').map(encodeURIComponent).join('/');
             var mimeType = getMimeType(filename);
 
             $('#modal-title').text(filename);
-            $('#modal-download').attr('href', "{{ url_for('download_file_share', random_id_or_shared_url='', path2='') }}" + random_id_or_shared_url + "/" + filepath);
-            $('#modal-open-tab').attr('href', "{{ url_for('show_file_share', random_id_or_shared_url='', path2='') }}" + random_id_or_shared_url + "/" + filepath);
+            $('#modal-download').attr('href', "{{ url_for('download_file_share', random_id_or_shared_url='', path2='') }}".replace(/\/+$/, '/') + random_id_or_shared_url + "/" + filepath);
+            $('#modal-open-tab').attr('href', "{{ url_for('show_file_share', random_id_or_shared_url='', path2='') }}".replace(/\/+$/, '/') + random_id_or_shared_url + "/" + filepath);
 
             var $modalBody = $('.modal-body');
             $modalBody.empty();
 
+            var src = "{{ url_for('show_file_share', random_id_or_shared_url='', path2='') }}".replace(/\/+$/, '/') + random_id_or_shared_url + "/" + filepath;
             if (mimeType.startsWith('image/')) {
-                $modalBody.html('<img id="modal-media" src="' + "{{ url_for('show_file_share', random_id_or_shared_url='', path2='') }}" + random_id_or_shared_url + "/" + filepath + '" alt="' + filename + '">');
-            } else if (mimeType.startsWith('video/')) {
-                $modalBody.html('<video id="modal-media" controls><source src="' + "{{ url_for('show_file_share', random_id_or_shared_url='', path2='') }}" + random_id_or_shared_url + "/" + filepath + '" type="' + mimeType + '">Your browser does not support the video tag.</video>');
-            } else if (mimeType.startsWith('audio/')) {
-                $modalBody.html('<audio id="modal-media" controls><source src="' + "{{ url_for('show_file_share', random_id_or_shared_url='', path2='') }}" + random_id_or_shared_url + "/" + filepath + '" type="' + mimeType + '">Your browser does not support the audio tag.</audio>');
+                $modalBody.append($('<img id="modal-media">').attr({ src: src, alt: filename }));
+            } else if (mimeType.startsWith('video/') || mimeType.startsWith('audio/')) {
+                var tag = mimeType.startsWith('video/') ? '<video>' : '<audio>';
+                $modalBody.append($(tag).attr({ id: 'modal-media', controls: true })
+                    .append($('<source>').attr({ src: src, type: mimeType })));
             }
 
             $('#mediaModal').show();

@@ -235,10 +235,16 @@
     <script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js"></script>
     <script src="{{ url_for('static', filename='js/index.script.js') }}"></script>
     <script>
+        function escapeHtml(value) {
+            return $('<div>').text(value === null || value === undefined ? '' : value).html()
+                .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+        }
+
         $('#file-table').on('click', '.view-btn', function(e) {
             e.preventDefault();
             var filename = $(this).closest('tr').find('td:first-child a').text();
-            var filepath = "{{ current_path }}/" + filename;
+            var filepath = ({{ current_path | tojson }} + '/' + filename).replace(/^\/+/, '')
+                .split('/').map(encodeURIComponent).join('/');
             var mimeType = getMimeType(filename);
 
             $('#modal-title').text(filename);
@@ -248,12 +254,13 @@
             var $modalBody = $('.modal-body');
             $modalBody.empty();
 
+            var src = "{{ url_for('show', filename='') }}" + filepath;
             if (mimeType.startsWith('image/')) {
-                $modalBody.html('<img id="modal-media" src="' + "{{ url_for('show', filename='') }}" + filepath + '" alt="' + filename + '">');
-            } else if (mimeType.startsWith('video/')) {
-                $modalBody.html('<video id="modal-media" controls><source src="' + "{{ url_for('show', filename='') }}" + filepath + '" type="' + mimeType + '">Your browser does not support the video tag.</video>');
-            } else if (mimeType.startsWith('audio/')) {
-                $modalBody.html('<audio id="modal-media" controls><source src="' + "{{ url_for('show', filename='') }}" + filepath + '" type="' + mimeType + '">Your browser does not support the audio tag.</audio>');
+                $modalBody.append($('<img id="modal-media">').attr({ src: src, alt: filename }));
+            } else if (mimeType.startsWith('video/') || mimeType.startsWith('audio/')) {
+                var tag = mimeType.startsWith('video/') ? '<video>' : '<audio>';
+                $modalBody.append($(tag).attr({ id: 'modal-media', controls: true })
+                    .append($('<source>').attr({ src: src, type: mimeType })));
             }
 
             $('#mediaModal').show();
@@ -336,7 +343,7 @@
                 
                 if (newName && newName !== itemName) {
                     var url = '/rename';
-                    var currentPath = "{{ current_path }}";
+                    var currentPath = {{ current_path | tojson }};
                     var $row = $(this).closest('tr'); // Table row
                     
                     $.ajax({
@@ -365,7 +372,7 @@
                                 // Show success message
                                 $('#flash-messages').html(`
                                     <div class="alert alert-success alert-dismissible fade show" role="alert">
-                                        ${response.message}
+                                        ${escapeHtml(response.message)}
                                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                             <span aria-hidden="true">×</span>
                                         </button>
@@ -375,7 +382,7 @@
                                 // Display error message
                                 $('#flash-messages').html(`
                                     <div class="alert alert-danger alert-dismissible fade show" role="alert">
-                                        Error renaming ${itemType.toLowerCase()}: ${response.error}
+                                        Error renaming ${escapeHtml(itemType.toLowerCase())}: ${escapeHtml(response.error)}
                                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                             <span aria-hidden="true">×</span>
                                         </button>
@@ -386,7 +393,7 @@
                         error: function(xhr, status, error) {
                             $('#flash-messages').html(`
                                 <div class="alert alert-danger alert-dismissible fade show" role="alert">
-                                    Error renaming ${itemType.toLowerCase()}: ${xhr.responseJSON?.error || error}
+                                    Error renaming ${escapeHtml(itemType.toLowerCase())}: ${escapeHtml(xhr.responseJSON?.error || error)}
                                     <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                         <span aria-hidden="true">×</span>
                                     </button>
@@ -404,7 +411,7 @@
                         url: '/extract',
                         type: 'POST',
                         data: {
-                            current_path: "{{ current_path }}",
+                            current_path: {{ current_path | tojson }},
                             zip_file_name: filepath.split('/').pop()
                         },
                         success: function(response) {

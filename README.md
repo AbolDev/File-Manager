@@ -34,7 +34,7 @@ bash <(curl -Ls https://raw.githubusercontent.com/AbolDev/File-Manager/master/in
 During the installation, you will be prompted to set the following:
 
 - **Username**: The username for logging into the application (default: `admin`).
-- **Password**: The password for logging into the application (default: `12345`).
+- **Password**: The password for logging into the application (if left as `12345`, a random one is generated and printed).
 - **Port**: The port on which the application will run (default: `8000`).
 
 If you want to keep the default values, just press Enter when prompted.

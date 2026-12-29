@@ -1,4 +1,9 @@
 document.addEventListener('DOMContentLoaded', function() {
+    function escapeHtml(value) {
+        return $('<div>').text(value === null || value === undefined ? '' : value).html()
+            .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
     let editor;
     if (!window.isDatabase) {
         editor = CodeMirror.fromTextArea(document.getElementById('editor'), {
@@ -28,7 +33,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     const alertClass = response.success ? 'alert-success' : 'alert-danger';
                     const message = response.success ? response.message : response.error;
                     const alertHtml = `<div class="alert ${alertClass} alert-dismissible fade show" role="alert">
-                        ${message}
+                        ${escapeHtml(message)}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <span aria-hidden="true">×</span>
                         </button>
@@ -38,7 +43,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 },
                 error: function(xhr, status, error) {
                     const alertHtml = `<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                        Error saving file: ${xhr.responseJSON?.error || error}
+                        Error saving file: ${escapeHtml(xhr.responseJSON?.error || error)}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <span aria-hidden="true">×</span>
                         </button>
@@ -88,7 +93,10 @@ document.addEventListener('DOMContentLoaded', function() {
             const fileExtension = window.filePath.split('.').pop().toLowerCase();
             let content = editor.getValue();
             if (fileExtension === 'md') content = marked(content);
-            $('#previewContent').html(content);
+            // Scripts inside the previewed file must not run on this site
+            const frame = $('<iframe sandbox="" style="width: 100%; height: 60vh; border: 0;"></iframe>');
+            frame.attr('srcdoc', content);
+            $('#previewContent').empty().append(frame);
             $('#previewModal').modal('show');
         });
 
@@ -227,13 +235,13 @@ document.addEventListener('DOMContentLoaded', function() {
                         const { columns, rows, pk_column } = response;
                         // Filtering valid columns
                         const validColumns = columns.filter(col => col && col !== 'undefined');
-                        $('#tableHead').html(`<tr>${validColumns.map(col => `<th>${col}</th>`).join('')}<th>Actions</th></tr>`);
+                        $('#tableHead').html(`<tr>${validColumns.map(col => `<th>${escapeHtml(col)}</th>`).join('')}<th>Actions</th></tr>`);
                         $('#tableBody').html(rows.map((row) => {
                             const pkValue = row[0];  // Primary key value or rowid
                             const rowData = row.slice(1, validColumns.length + 1);  // Sync with validColumns
                             return `
-                                <tr data-pk-value="${pkValue}">
-                                    ${rowData.map(cell => `<td>${cell ?? ''}</td>`).join('')}
+                                <tr data-pk-value="${escapeHtml(pkValue)}">
+                                    ${rowData.map(cell => `<td>${escapeHtml(cell)}</td>`).join('')}
                                     <td>
                                         <button class="btn btn-sm btn-warning edit-row">Edit</button>
                                         <button class="btn btn-sm btn-danger delete-row">Delete</button>
@@ -245,8 +253,8 @@ document.addEventListener('DOMContentLoaded', function() {
                             <form id="addRowFormInner">
                                 ${validColumns.map(col => `
                                     <div class="form-group">
-                                        <label>${col}</label>
-                                        <input type="text" name="${col}" class="form-control form-control-sm">
+                                        <label>${escapeHtml(col)}</label>
+                                        <input type="text" name="${escapeHtml(col)}" class="form-control form-control-sm">
                                     </div>
                                 `).join('')}
                                 <button type="submit" class="btn btn-sm btn-primary">Submit</button>
@@ -256,7 +264,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     } else {
                         console.error('Error loading table:', response.error);
                         $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                            ${response.error}
+                            ${escapeHtml(response.error)}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -266,7 +274,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 error: function(xhr) {
                     console.error('Error loading table:', xhr.responseJSON?.error || 'Unknown error');
                     $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                        Error loading table: ${xhr.responseJSON?.error || 'Unknown error'}
+                        Error loading table: ${escapeHtml(xhr.responseJSON?.error || 'Unknown error')}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <span aria-hidden="true">×</span>
                         </button>
@@ -301,7 +309,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 success: function(response) {
                     if (response.success) {
                         $('#flash-messages').html(`<div class="alert alert-success alert-dismissible fade show" role="alert">
-                            ${response.message}
+                            ${escapeHtml(response.message)}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -311,7 +319,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     } else {
                         console.error('Update failed:', response.error);
                         $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                            ${response.error}
+                            ${escapeHtml(response.error)}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -321,7 +329,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 error: function(xhr) {
                     console.error('Error updating row:', xhr.responseJSON?.error || 'Unknown error');
                     $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                        Error updating row: ${xhr.responseJSON?.error || 'Unknown error'}
+                        Error updating row: ${escapeHtml(xhr.responseJSON?.error || 'Unknown error')}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <span aria-hidden="true">×</span>
                         </button>
@@ -353,11 +361,11 @@ document.addEventListener('DOMContentLoaded', function() {
                         }
                         $('#editRowForm').html(`
                             <form id="editRowFormInner">
-                                <input type="hidden" name="old_pk_value" value="${pkValue}">
+                                <input type="hidden" name="old_pk_value" value="${escapeHtml(pkValue)}">
                                 ${validColumns.map((col, i) => `
                                     <div class="form-group">
-                                        <label>${col}</label>
-                                        <input type="text" name="${col}" value="${cells[i] || ''}" class="form-control form-control-sm">
+                                        <label>${escapeHtml(col)}</label>
+                                        <input type="text" name="${escapeHtml(col)}" value="${escapeHtml(cells[i])}" class="form-control form-control-sm">
                                     </div>
                                 `).join('')}
                                 <button type="submit" class="btn btn-sm btn-primary">Submit</button>
@@ -368,7 +376,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     } else {
                         console.error('Error fetching table info:', response.error);
                         $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                            ${response.error}
+                            ${escapeHtml(response.error)}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -378,7 +386,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 error: function(xhr) {
                     console.error('Error fetching table info:', xhr.responseJSON?.error || 'Unknown error');
                     $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                        خطا در دریافت اطلاعات جدول: ${xhr.responseJSON?.error || 'خطای ناشناخته'}
+                        خطا در دریافت اطلاعات جدول: ${escapeHtml(xhr.responseJSON?.error || 'خطای ناشناخته')}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <span aria-hidden="true">×</span>
                         </button>
@@ -403,7 +411,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 success: function(response) {
                     if (response.success) {
                         $('#flash-messages').html(`<div class="alert alert-success alert-dismissible fade show" role="alert">
-                            ${response.message}
+                            ${escapeHtml(response.message)}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -412,7 +420,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     } else {
                         console.error('Delete failed:', response.error);
                         $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                            ${response.error}
+                            ${escapeHtml(response.error)}
                             <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                                 <span aria-hidden="true">×</span>
                             </button>
@@ -422,7 +430,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 error: function(xhr) {
                     console.error('Error deleting row:', xhr.responseJSON?.error || 'Unknown error');
                     $('#flash-messages').html(`<div class="alert alert-danger alert-dismissible fade show" role="alert">
-                        Error deleting row: ${xhr.responseJSON?.error || 'Unknown error'}
+                        Error deleting row: ${escapeHtml(xhr.responseJSON?.error || 'Unknown error')}
                         <button type="button" class="close" data-dismiss="alert" aria-label="Close">
                             <span aria-hidden="true">×</span>
                         </button>

@@ -124,8 +124,15 @@ get_user_input() {
         fi
     fi
 
+    # Never install with the publicly known default password
+    if [[ "$password" == "12345" ]]; then
+        password=$(head -c 512 /dev/urandom | tr -dc 'A-Za-z0-9' | head -c 16)
+        echo -e "${yellow}A random password was generated: ${password}${plain}"
+    fi
+
     jq --arg username "$username" --arg password "$password" --arg port "$port" \
        '.username=$username | .password=$password | .port=$port' config.json > config.tmp && mv config.tmp config.json
+    chmod 600 config.json
 }
 
 install_file_manager() {
@@ -258,12 +265,12 @@ while true; do
             ;;
         4)
             read -p "Enter new username: " new_username
-            jq --arg new_username "\$new_username" '.username=\$new_username' \$config_file > config.tmp && mv config.tmp \$config_file
+            jq --arg new_username "\$new_username" '.username=\$new_username' \$config_file > config.tmp && mv config.tmp \$config_file && chmod 600 \$config_file
             echo -e "\e[32mUsername changed successfully.\e[0m"
             ;;
         5)
             read -p "Enter new password: " new_password
-            jq --arg new_password "\$new_password" '.password=\$new_password' \$config_file > config.tmp && mv config.tmp \$config_file
+            jq --arg new_password "\$new_password" '.password=\$new_password' \$config_file > config.tmp && mv config.tmp \$config_file && chmod 600 \$config_file
             echo -e "\e[32mPassword changed successfully.\e[0m"
             ;;
         # 6)

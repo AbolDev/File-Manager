@@ -12,9 +12,11 @@ import string
 import sqlite3
 import sys
 import io
+import hashlib
+import hmac
+from urllib.parse import urlsplit
 
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, session, jsonify
-from flask_cors import CORS
 from flask_socketio import SocketIO, emit
 from captcha.image import ImageCaptcha
 
@@ -89,8 +91,17 @@ if debug:
 else:
     app.secret_key = secrets.token_hex(16)
 
-CORS(app)
-socketio = SocketIO(app, cors_allowed_origins="*")
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.permanent_session_lifetime = timedelta(days=30)
+
+# No cors_allowed_origins: only pages served by this app may open the socket
+socketio = SocketIO(app)
+
+LOGIN_MAX_FAILURES = 5
+LOGIN_WINDOW_SECONDS = 15 * 60
+login_failures = {}   # ip -> times of recent failed logins
+captchas = {}         # id -> answer, kept on the server and usable once
 
 def config():
     with open("config.json", "rb") as file:
@@ -100,6 +111,36 @@ def config():
         return config
 
 VERSION = config().get("version")
+
+def auth_token():
+    """Changes with the username or password, which ends every older session."""
+    config_ = config()
+    credentials = json.dumps([config_['username'], config_['password']])
+    return hmac.new(app.secret_key.encode(), credentials.encode(), hashlib.sha256).hexdigest()
+
+def is_logged_in():
+    return bool(session.get('logged_in')) and hmac.compare_digest(session.get('auth', ''), auth_token())
+
+@app.before_request
+def block_cross_site_requests():
+    origin = request.headers.get('Origin')
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') and origin and urlsplit(origin).netloc != request.host:
+        return jsonify({'success': False, 'error': 'Cross-site request blocked'}), 403
+
+@app.after_request
+def security_headers(response):
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    response.headers['Referrer-Policy'] = 'same-origin'
+    return response
+
+def send_inline(full_path, mimetype, **kwargs):
+    """Show a file in the browser without letting it run scripts on this site."""
+    response = send_file(full_path, mimetype=mimetype, as_attachment=False, **kwargs)
+    is_media = mimetype.startswith(('image/', 'video/', 'audio/')) and mimetype != 'image/svg+xml'
+    if not is_media and mimetype != 'application/pdf':
+        response.headers['Content-Security-Policy'] = 'sandbox'
+    return response
 
 def get_dir(path):
     details = []
@@ -177,10 +218,10 @@ def check_version():
 
 def gen_random_id(len_ = 16):
     characters = string.ascii_uppercase + string.ascii_lowercase + string.digits + string.digits + string.digits
-    random_id = ''.join(random.choices(characters, k=len_))
+    random_id = ''.join(secrets.choice(characters) for _ in range(len_))
     while db.get_file_share(random_id=random_id):
         characters = string.ascii_uppercase + string.ascii_lowercase + string.digits + string.digits + string.digits
-        random_id = ''.join(random.choices(characters, k=len_))
+        random_id = ''.join(secrets.choice(characters) for _ in range(len_))
     return random_id
 
 def resolve_share_path(file_share, path2):
@@ -231,7 +272,7 @@ def get_file_details(file_path):
 @app.route('/index/')
 @app.route('/index/<path:path>')
 def index(path=''):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     last_check_date = session.get('last_check_date')
@@ -256,11 +297,11 @@ def random_number_without_1_and_7():
     allowed_digits = [0, 2, 3, 4, 5, 6, 8, 9]
     number = ""
     for _ in range(5):
-        digit = random.choice(allowed_digits)
+        digit = secrets.choice(allowed_digits)
         number += str(digit)
     
     while number[0] == '0':
-        number = str(random.choice(allowed_digits[1:])) + number[1:]
+        number = str(secrets.choice(allowed_digits[1:])) + number[1:]
     
     return number
 
@@ -270,26 +311,41 @@ def captcha_gen():
     captcha = ImageCaptcha()
     captcha_image = captcha.generate(captcha_text)
     img_bytes = captcha_image.getvalue()
-    session['captcha_text'] = captcha_text
+    captchas.pop(session.get('captcha_id'), None)
+    while len(captchas) >= 1000:
+        captchas.pop(next(iter(captchas)))
+    session['captcha_id'] = secrets.token_hex(16)
+    captchas[session['captcha_id']] = captcha_text
     return img_bytes
 
 @app.route('/login', methods=['GET', 'POST'])
 def login():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         if request.method == 'POST':
+            now = time.time()
+            failures = [t for t in login_failures.get(request.remote_addr, []) if now - t < LOGIN_WINDOW_SECONDS]
+            if len(failures) >= LOGIN_MAX_FAILURES:
+                flash('Too many failed attempts. Please try again later.', 'danger')
+                return render_template('login.html', version=VERSION), 429
             username = request.form['username']
             password = request.form['password']
             captcha = request.form['captcha']
-            if str(captcha) == session.get('captcha_text'):
+            expected = captchas.pop(session.pop('captcha_id', None), None)
+            if expected and captcha == expected:
                 config_ = config()
-                if username == config_['username'] and password == config_['password']:
+                valid_username = hmac.compare_digest(username.encode(), str(config_['username']).encode())
+                valid_password = hmac.compare_digest(password.encode(), str(config_['password']).encode())
+                if valid_username and valid_password:
+                    login_failures.pop(request.remote_addr, None)
+                    session.clear()
                     session['logged_in'] = True
+                    session['auth'] = auth_token()
                     flash('Logged in successfully!', 'success')
 
                     session.permanent = True
-                    app.permanent_session_lifetime = timedelta(days=365*100)
+                    if password == '12345':
+                        flash('You are using the default password. Change it in Settings now.', 'warning')
 
-                    session['captcha_text'] = None
                     # Setting the default path based on the operating system
                     if platform.system() == 'Linux' and os.geteuid() == 0:
                         default_path = '/root'.replace(os.sep, '/')
@@ -300,6 +356,7 @@ def login():
                             default_path = default_path.replace('C:', '', 1)
                     return redirect(url_for('index', path=default_path))
                 else:
+                    login_failures[request.remote_addr] = failures + [now]
                     flash('Invalid username or password. Please try again.', 'danger')
             else:
                 flash('Invalid captcha. Please try again.', 'danger')
@@ -317,7 +374,7 @@ def login():
 
 @app.route('/files/<path:current_path>/check_files', methods=['POST'])
 def file_manager_check_files(current_path):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     full_path = os.path.join('/', current_path.replace('/', os.sep))
@@ -341,7 +398,7 @@ def file_manager_check_files(current_path):
 @app.route('/files/<path:current_path>', methods=['GET', 'POST'])
 @app.route('/files/', methods=['GET', 'POST'])
 def file_manager(current_path=''):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     full_path = os.path.join('/', current_path.replace('/', os.sep))
@@ -393,16 +450,16 @@ def file_manager(current_path=''):
 
 @app.route('/show/<path:filename>')
 def show(filename):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     full_path = os.path.join('/', filename.replace('/', os.sep))
 
-    return send_file(full_path, mimetype=get_file_mimetype(full_path), as_attachment=False)
+    return send_inline(full_path, get_file_mimetype(full_path))
 
 @app.route('/download/<path:filename>')
 def download_file(filename):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
     
     full_path = os.path.join('/', filename.replace('/', os.sep))
@@ -410,13 +467,13 @@ def download_file(filename):
 
 @app.route('/logout')
 def logout():
-    session['logged_in'] = False
+    session.clear()
     flash('Logged out successfully!', 'success')
     return redirect(url_for('login'))
 
 @app.route('/create_directory', methods=['POST'])
 def create_directory_route():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     current_path = request.form.get('current_path', '')
@@ -430,7 +487,7 @@ def create_directory_route():
 
 @app.route('/create_file', methods=['POST'])
 def create_file_route():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     current_path = request.form.get('current_path', '')
@@ -454,7 +511,7 @@ def create_file_route():
 
 @app.route('/rename', methods=['POST'])
 def rename_item():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     current_path = request.form.get('current_path', '')
@@ -480,7 +537,7 @@ def rename_item():
 
 @app.route('/rename_file_editor', methods=['POST'])
 def rename_file_editor():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     current_path = request.form.get('current_path', '')
@@ -504,7 +561,7 @@ def rename_file_editor():
 
 @app.route('/extract', methods=['POST'])
 def extract_file():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     current_path = request.form.get('current_path', '')
@@ -529,7 +586,7 @@ def extract_file():
 
 @app.route('/compression', methods=['POST'])
 def compression_file():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     file_or_folder_path = request.form.get('file_or_folder_path', '')
@@ -653,7 +710,7 @@ def get_network_info():
 
 @app.route('/api/change-username', methods=['POST'])
 def change_username():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     new_username = request.form.get('new_username')
@@ -677,7 +734,7 @@ def change_username():
 
 @app.route('/api/change-password', methods=['POST'])
 def change_password():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     new_password = request.form.get('new_password')
@@ -701,7 +758,7 @@ def change_password():
 
 @app.route('/file_editor/<path:file_path>', methods=['GET', 'POST'])
 def file_editor(file_path: str):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     full_path = os.path.join('/', file_path.replace('/', os.sep))
@@ -761,21 +818,24 @@ def file_editor(file_path: str):
                          current_path=directory_path, content=content, is_database=False, 
                          version=VERSION)
 
+def quote_identifier(name):
+    return '"' + str(name).replace('"', '""') + '"'
+
 @app.route('/api/database/<path:file_path>/tables/<table_name>', methods=['GET'])
 def get_table_data(file_path, table_name):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     full_path = os.path.join('/', file_path.replace('/', os.sep))
     try:
         conn = sqlite3.connect(full_path)
         cursor = conn.cursor()
-        cursor.execute(f"PRAGMA table_info('{table_name}');")
+        cursor.execute(f"PRAGMA table_info({quote_identifier(table_name)});")
         columns_info = cursor.fetchall()
         columns = [col[1] for col in columns_info]
         pk_column = next((col[1] for col in columns_info if col[5] == 1), 'rowid')  # Primary key or rowid
 
-        cursor.execute(f"SELECT {pk_column}, * FROM '{table_name}';")  # Taking pk_column as the first column
+        cursor.execute(f"SELECT {quote_identifier(pk_column)}, * FROM {quote_identifier(table_name)};")  # Taking pk_column as the first column
         rows = cursor.fetchall()
         conn.close()
 
@@ -785,7 +845,7 @@ def get_table_data(file_path, table_name):
 
 @app.route('/api/database/<path:file_path>/tables/<table_name>/add', methods=['POST'])
 def add_table_row(file_path, table_name):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     full_path = os.path.join('/', file_path.replace('/', os.sep))
@@ -793,11 +853,11 @@ def add_table_row(file_path, table_name):
     try:
         conn = sqlite3.connect(full_path)
         cursor = conn.cursor()
-        cursor.execute(f"PRAGMA table_info('{table_name}');")
+        cursor.execute(f"PRAGMA table_info({quote_identifier(table_name)});")
         columns = [col[1] for col in cursor.fetchall()]
         values = [data.get(col, '') for col in columns]
         placeholders = ','.join(['?' for _ in columns])
-        cursor.execute(f"INSERT INTO '{table_name}' ({','.join(columns)}) VALUES ({placeholders});", values)
+        cursor.execute(f"INSERT INTO {quote_identifier(table_name)} ({','.join(map(quote_identifier, columns))}) VALUES ({placeholders});", values)
         conn.commit()
         conn.close()
         return jsonify({'success': True, 'message': 'Row added successfully'})
@@ -806,7 +866,7 @@ def add_table_row(file_path, table_name):
 
 @app.route('/api/database/<path:file_path>/tables/<table_name>/update', methods=['POST'])
 def update_table_row(file_path, table_name):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     full_path = os.path.join('/', file_path.replace('/', os.sep))
@@ -816,16 +876,16 @@ def update_table_row(file_path, table_name):
     try:
         conn = sqlite3.connect(full_path)
         cursor = conn.cursor()
-        cursor.execute(f"PRAGMA table_info('{table_name}');")
+        cursor.execute(f"PRAGMA table_info({quote_identifier(table_name)});")
         columns_info = cursor.fetchall()
         columns = [col[1] for col in columns_info]
         pk_column = next((col[1] for col in columns_info if col[5] == 1), 'rowid')
 
         valid_columns = [col for col in columns if col != pk_column]  # Remove pk_column from update
-        updates = [f"{col}=?" for col in valid_columns]
+        updates = [f"{quote_identifier(col)}=?" for col in valid_columns]
         values = [data.get(col, '') for col in valid_columns]
         values.append(pk_value)
-        sql = f"UPDATE '{table_name}' SET {','.join(updates)} WHERE {pk_column}=?;"
+        sql = f"UPDATE {quote_identifier(table_name)} SET {','.join(updates)} WHERE {quote_identifier(pk_column)}=?;"
 
         cursor.execute(sql, values)
         conn.commit()
@@ -839,7 +899,7 @@ def update_table_row(file_path, table_name):
 
 @app.route('/api/database/<path:file_path>/tables/<table_name>/delete', methods=['POST'])
 def delete_table_row(file_path, table_name):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     full_path = os.path.join('/', file_path.replace('/', os.sep))
@@ -848,11 +908,11 @@ def delete_table_row(file_path, table_name):
     try:
         conn = sqlite3.connect(full_path)
         cursor = conn.cursor()
-        cursor.execute(f"PRAGMA table_info('{table_name}');")
+        cursor.execute(f"PRAGMA table_info({quote_identifier(table_name)});")
         columns_info = cursor.fetchall()
         pk_column = next((col[1] for col in columns_info if col[5] == 1), 'rowid')
 
-        sql = f"DELETE FROM '{table_name}' WHERE {pk_column}=?;"
+        sql = f"DELETE FROM {quote_identifier(table_name)} WHERE {quote_identifier(pk_column)}=?;"
 
         cursor.execute(sql, (pk_value,))
         conn.commit()
@@ -866,7 +926,7 @@ def delete_table_row(file_path, table_name):
 
 @app.route('/save_file/<path:file_path>', methods=['POST'])
 def save_file(file_path: str):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     full_path = os.path.join('/', file_path.replace('/', os.sep))
@@ -883,19 +943,19 @@ def save_file(file_path: str):
 
 @app.route('/api/system-info', methods=['GET'])
 def system_info():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
     return jsonify(get_system_info())
 
 @app.route('/api/network-info', methods=['GET'])
 def network_info():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
     return jsonify(get_network_info())
 
 @app.route('/api/add-file-share', methods=['POST'])
 def add_file_share():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     path = request.form.get('path')
@@ -953,13 +1013,13 @@ def add_file_share():
 
 @app.route('/system-info')
 def system_info_page():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
     return render_template('system_info.html', version=VERSION)
 
 @app.route('/settings')
 def settings_page():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
     return render_template('settings.html', version=VERSION)
 
@@ -977,7 +1037,7 @@ def show_file_share(random_id_or_shared_url='', path2=''):
                     return '', 403
 
                 db.update_download_list_to_file_share(file_share.random_id, {'ip': request.remote_addr, 'time': get_current_time_millis()})
-                return send_file(full_path, mimetype=get_file_mimetype(path2), as_attachment=False, download_name=os.path.basename(path2))
+                return send_inline(full_path, get_file_mimetype(path2), download_name=os.path.basename(path2))
 
     return '', 403
 
@@ -1017,12 +1077,19 @@ def file_share(random_id_or_shared_url='', path2=''):
                     return '', 403
 
                 if file_share.is_dir:
-                    if not os.path.exists(full_path):
-                        flash('The system cannot find the path specified.', 'danger')
-
-                    files = get_dir(full_path)
+                    if not os.path.isdir(full_path):
+                        return '', 404
+                    files = [f for f in get_dir(full_path)
+                             if resolve_share_path(file_share, os.path.join(path2, f['name']))]
                 else:
                     if file_share.auto_download:
+                        if file_share.total_allowed_download_and_view and file_share.total_allowed_download_and_view <= file_share.total_download_and_view:
+                            return '', 403
+                        if file_share.total_allowed_download_and_view_per_ip and file_share.total_allowed_download_and_view_per_ip <= len(search_in_json(file_share.download_and_view_list, {'ip': request.remote_addr})):
+                            return '', 403
+                        visit = {'ip': request.remote_addr, 'time': get_current_time_millis()}
+                        db.update_request_list_to_file_share(file_share.random_id, visit)
+                        db.update_download_list_to_file_share(file_share.random_id, visit)
                         return send_file(full_path, as_attachment=True, download_name=file_share.file_name)
                     else:
                         files = [dict(get_file_details(full_path) or {}, name=file_share.file_name)]
@@ -1034,7 +1101,7 @@ def file_share(random_id_or_shared_url='', path2=''):
 
 @app.route('/delete_files', methods=['POST'])
 def delete_files():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     filepaths = request.form.getlist('filepaths[]')
@@ -1054,7 +1121,7 @@ def delete_files():
 
 @app.route('/copy', methods=['POST'])
 def copy_file():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     file_paths = request.form.getlist('file_paths[]')
@@ -1078,7 +1145,7 @@ def copy_file():
 
 @app.route('/cut', methods=['POST'])
 def cut_file():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
 
     file_paths = request.form.getlist('file_paths[]')
@@ -1194,7 +1261,7 @@ def run_command(command: str):
 
 @socketio.on('execute_command')
 def handle_command(data):
-    if not session.get('logged_in'):
+    if not is_logged_in():
         emit('command_output', {'output': 'Error: Unauthorized'})
         return
     command = data.get('command', '').strip()
@@ -1205,17 +1272,21 @@ def handle_command(data):
 
 @socketio.on('get_prompt')
 def send_prompt():
+    if not is_logged_in():
+        return
     emit('prompt', {'prompt': get_prompt()})
 
 @socketio.on('autocomplete')
 def handle_autocomplete(data):
+    if not is_logged_in():
+        return
     prefix = data.get('prefix', '')
     suggestions = get_autocomplete_suggestions(prefix)
     emit('autocomplete', {'suggestions': suggestions})
 
 @app.route('/terminal')
 def terminal():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return redirect(url_for('login'))
     if 'terminal_cwd' not in session:
         session['terminal_cwd'] = os.path.expanduser('~')
@@ -1223,6 +1294,9 @@ def terminal():
 
 @app.route('/api/check-update', methods=['GET'])
 def check_update():
+    if not is_logged_in():
+        return jsonify({'success': False, 'error': 'Unauthorized'}), 401
+
     try:
         # Get current version from VERSION file
         with open('VERSION', 'r') as f:
@@ -1244,7 +1318,7 @@ def check_update():
 
 @app.route('/api/apply-update', methods=['POST'])
 def apply_update():
-    if not session.get('logged_in'):
+    if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
     try:
@@ -1278,6 +1352,17 @@ def apply_update():
         for item in os.listdir(extracted_folder):
             src = os.path.join(extracted_folder, item)
             dst = os.path.join(project_root, item)
+            if item == 'file-manager.db':
+                continue
+            if item == 'config.json' and os.path.exists(dst):
+                # Keep the username, password and port; take only the new version
+                with open(src, 'rb') as file:
+                    new_version = json.load(file).get('version')
+                config_ = config()
+                config_['version'] = new_version
+                with open(dst, 'w') as file:
+                    json.dump(config_, file)
+                continue
             if os.path.isdir(src):
                 if os.path.exists(dst):
                     shutil.rmtree(dst)

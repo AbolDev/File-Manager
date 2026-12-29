@@ -222,7 +222,7 @@
     <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.62.0/addon/search/searchcursor.min.js"></script>
     <script src="{{ url_for('static', filename='js/file_editor.script.js') }}"></script>
     <script>
-        window.filePath = "{{ file_path | safe }}";
+        window.filePath = {{ file_path | tojson }};
         window.isDatabase = "{{ is_database | tojson }}";
     </script>
 </body>
