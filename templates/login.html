@@ -56,6 +56,12 @@
                                     </div>
                                 </div>
                             </div>                            
+                            {% if two_step %}
+                            <div class="form-group">
+                                <label for="otp">Code from your authenticator app (or a recovery code)</label>
+                                <input type="text" class="form-control" id="otp" name="otp" autocomplete="one-time-code" required>
+                            </div>
+                            {% endif %}
                             <div class="form-group">
                                 <label for="captcha">Enter the code above</label>
                                 <div class="captcha-container">

@@ -7,6 +7,9 @@ db_file="$app_dir/file-manager.db"
 service="file-manager.service"
 service_file="/etc/systemd/system/$service"
 command_file="/usr/local/bin/file-manager"
+# Trash, scheduled backups and certificates made here
+data_dir="/root/.file-manager"
+renew_hook="/etc/letsencrypt/renewal-hooks/deploy/file-manager.sh"
 raw_url="https://raw.githubusercontent.com/AbolDev/File-Manager/main"
 
 red='\033[0;31m'
@@ -30,6 +33,21 @@ set_config() {
         rm -f "$tmp"
         return 1
     fi
+}
+
+delete_config() {
+    local tmp
+    tmp=$(mktemp "$config_file.XXXXXX") || return 1
+    if jq "del($1)" "$config_file" > "$tmp"; then
+        chmod 600 "$tmp" && mv "$tmp" "$config_file"
+    else
+        rm -f "$tmp"
+        return 1
+    fi
+}
+
+protocol() {
+    if [[ -n $(jq -r '.ssl_cert // empty' "$config_file") ]]; then echo https; else echo http; fi
 }
 
 confirm() {
@@ -66,7 +84,8 @@ show_status() {
     echo "Port:      $(get_config port)"
     local ip
     ip=$(hostname -I 2> /dev/null | awk '{print $1}')
-    echo "Address:   http://${ip:-<server_ip>}:$(get_config port)"
+    echo "Address:   $(protocol)://${ip:-<server_ip>}:$(get_config port)"
+    echo "Two-step:  $(jq -r 'if .totp_secret then "on" else "off" end' "$config_file")"
 }
 
 show_logs() {
@@ -123,6 +142,70 @@ change_port() {
         return
     fi
     set_config port "$value" && restart_app && warn "Remember to open port $value in your firewall."
+}
+
+use_certificate() {
+    set_config ssl_cert "$1" && set_config ssl_key "$2" && restart_app \
+        && ok "HTTPS is on. Open https://<your address>:$(get_config port)"
+}
+
+install_certbot() {
+    command -v certbot > /dev/null && return 0
+    if command -v apt-get > /dev/null; then apt-get update && apt-get install -y certbot
+    elif command -v dnf > /dev/null; then dnf install -y certbot
+    elif command -v yum > /dev/null; then yum install -y certbot
+    elif command -v pacman > /dev/null; then pacman -S --noconfirm --needed certbot
+    elif command -v zypper > /dev/null; then zypper install -y certbot
+    fi
+    command -v certbot > /dev/null
+}
+
+lets_encrypt() {
+    local domain email
+    read -r -p "Domain pointing to this server: " domain
+    [[ "$domain" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}$ ]] || { fail "That is not a domain name."; return; }
+    read -r -p "Email for expiry notices (empty to skip): " email
+    port_in_use 80 && { fail "Port 80 is in use. It must be free to get the certificate."; return; }
+    install_certbot || { fail "Could not install certbot."; return; }
+
+    local contact=(--register-unsafely-without-email)
+    [[ -n "$email" ]] && contact=(-m "$email")
+    certbot certonly --standalone --non-interactive --agree-tos "${contact[@]}" -d "$domain" \
+        || { fail "Could not get a certificate. Check the domain and that port 80 is open."; return; }
+
+    mkdir -p "$(dirname "$renew_hook")"
+    printf '#!/bin/sh\nsystemctl restart %s\n' "$service" > "$renew_hook"
+    chmod +x "$renew_hook"
+    use_certificate "/etc/letsencrypt/live/$domain/fullchain.pem" "/etc/letsencrypt/live/$domain/privkey.pem"
+}
+
+self_signed() {
+    command -v openssl > /dev/null || { fail "Install openssl first."; return; }
+    local folder="$data_dir/ssl"
+    mkdir -p -m 700 "$folder"
+    openssl req -x509 -newkey rsa:2048 -nodes -days 825 -subj "/CN=file-manager" \
+        -keyout "$folder/key.pem" -out "$folder/cert.pem" 2> /dev/null || { fail "Could not make a certificate."; return; }
+    chmod 600 "$folder/key.pem"
+    warn "Browsers will warn about this certificate: it only encrypts the connection."
+    use_certificate "$folder/cert.pem" "$folder/key.pem"
+}
+
+https_menu() {
+    local choice
+    echo "  1) Free certificate from Let's Encrypt (needs a domain)"
+    echo "  2) Self-signed certificate"
+    echo "  3) Turn HTTPS off"
+    read -r -p "Choose (empty to cancel): " choice
+    case "$choice" in
+        1) lets_encrypt ;;
+        2) self_signed ;;
+        3) delete_config ".ssl_cert, .ssl_key" && restart_app && ok "HTTPS is off." ;;
+    esac
+}
+
+disable_two_step() {
+    confirm "Turn off two-step login (for a lost phone)?" \
+        && delete_config ".totp_secret, .totp_last, .recovery_codes" && ok "Two-step login is off."
 }
 
 # Copy the settings and shared links to a private folder under /root
@@ -185,7 +268,10 @@ uninstall_app() {
     rm -f "$service_file"
     systemctl daemon-reload
     rm -rf -- "$app_dir"
-    rm -f "$command_file"
+    rm -f "$command_file" "$renew_hook"
+    if [[ -d "$data_dir" ]] && confirm "Also delete the trash and backups in $data_dir?"; then
+        rm -rf -- "$data_dir"
+    fi
     ok "File Manager was removed."
     if compgen -G "$app_dir.backup-*" > /dev/null; then
         warn "Older installations are still in $app_dir.backup-*"
@@ -198,7 +284,7 @@ show_help() {
 Usage: file-manager [command]
 
 Without a command the menu is shown.
-  start, stop, restart, status, logs, update, backup, uninstall
+  start, stop, restart, status, logs, update, backup, https, uninstall
 HELP
 }
 
@@ -213,6 +299,7 @@ show_menu() {
     echo "  5) Logs                 12) Delete old installations"
     echo "  6) Change username      13) Show password"
     echo "  7) Change password      14) Uninstall"
+    echo " 15) HTTPS                16) Turn off two-step login"
     echo "  0) Exit"
     echo ""
 }
@@ -231,6 +318,7 @@ main() {
         update) update_app; return ;;
         backup) backup_data; return ;;
         uninstall) uninstall_app; return ;;
+        https) https_menu; return ;;
         help | -h | --help) show_help; return ;;
         *) show_help; return 1 ;;
     esac
@@ -254,6 +342,8 @@ main() {
             12) delete_old_backups ;;
             13) show_password ;;
             14) uninstall_app ;;
+            15) https_menu ;;
+            16) disable_two_step ;;
             0) exit 0 ;;
             *) warn "Invalid option." ;;
         esac

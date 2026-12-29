@@ -223,7 +223,7 @@
     <script src="{{ url_for('static', filename='js/file_editor.script.js') }}"></script>
     <script>
         window.filePath = {{ file_path | tojson }};
-        window.isDatabase = "{{ is_database | tojson }}";
+        window.isDatabase = {{ is_database | tojson }};
     </script>
 </body>
 </html>

@@ -256,7 +256,9 @@ show_result() {
     local server_ip
     server_ip=$(curl -s --max-time 5 ifconfig.me)
     echo -e "${green}File Manager installation finished, it is up and running now...${plain}"
-    echo -e "Open your web browser and navigate to http://${server_ip:-<server_ip>}:${port} to access the application."
+    local protocol=http
+    [[ -n $(jq -r '.ssl_cert // empty' /usr/local/File-Manager/config.json) ]] && protocol=https
+    echo -e "Open your web browser and navigate to ${protocol}://${server_ip:-<server_ip>}:${port} to access the application."
 }
 
 echo -e "${green}Running...${plain}"

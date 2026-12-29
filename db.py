@@ -33,8 +33,15 @@ class FileShare(Base):
     random_id = Column(String, unique=True)
     password = Column(String)
     auto_download = Column(Boolean)
+    expires_at = Column(Integer)   # milliseconds, empty when the link does not expire
 
 Base.metadata.create_all(engine)
+
+# Databases made by older versions do not have the newer columns
+with engine.begin() as connection:
+    columns = [row[1] for row in connection.exec_driver_sql('PRAGMA table_info(file_share)')]
+    if 'expires_at' not in columns:
+        connection.exec_driver_sql('ALTER TABLE file_share ADD COLUMN expires_at INTEGER')
 
 def get_current_time_millis(days=0, hours=0, minutes=0):
     now = datetime.now()
@@ -42,7 +49,7 @@ def get_current_time_millis(days=0, hours=0, minutes=0):
     future_time_millis = int(future_time.timestamp() * 1000)
     return future_time_millis
 
-def add_file_share(path, file_name, shared_url, is_dir, description, total_allowed_requests_per_ip, total_allowed_requests, total_allowed_download_and_view_per_ip, total_allowed_download_and_view, name, random_id, password, auto_download):
+def add_file_share(path, file_name, shared_url, is_dir, description, total_allowed_requests_per_ip, total_allowed_requests, total_allowed_download_and_view_per_ip, total_allowed_download_and_view, name, random_id, password, auto_download, expires_at=None):
     with lock:
         with Session() as session:
             created_at = get_current_time_millis()
@@ -55,11 +62,23 @@ def add_file_share(path, file_name, shared_url, is_dir, description, total_allow
                 total_allowed_download_and_view_per_ip=total_allowed_download_and_view_per_ip,
                 total_allowed_download_and_view=total_allowed_download_and_view,
                 name=name, random_id=random_id, password=password,
-                auto_download=auto_download
+                auto_download=auto_download, expires_at=expires_at
             )
             session.add(new_file_share)
             session.commit()
             session.close()
+
+def delete_file_share(random_id):
+    with lock:
+        with Session() as session:
+            session.query(FileShare).filter_by(random_id=random_id).delete()
+            session.commit()
+
+def update_file_share(random_id, **values):
+    with lock:
+        with Session() as session:
+            session.query(FileShare).filter_by(random_id=random_id).update(values)
+            session.commit()
 
 def get_files_share():
     with lock:

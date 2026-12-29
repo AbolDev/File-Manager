@@ -26,6 +26,9 @@ from flask_socketio import SocketIO, emit
 from captcha.image import ImageCaptcha
 
 import db
+import features
+from features.common import write_json
+from features import security, shares, terminal as pty_terminal, trash
 
 import mimetypes
 import patoolib
@@ -117,6 +120,9 @@ def config():
         config = json.loads(file_content)
         return config
 
+def save_config(values):
+    write_json("config.json", values)
+
 def read_version():
     with open("VERSION", "r") as file:
         return file.read().strip()
@@ -124,9 +130,9 @@ def read_version():
 VERSION = read_version()
 
 def auth_token():
-    """Changes with the username or password, which ends every older session."""
+    """Changes with the username, password or two-step key, which ends every older session."""
     config_ = config()
-    credentials = json.dumps([config_['username'], config_['password']])
+    credentials = json.dumps([config_['username'], config_['password'], config_.get('totp_secret')])
     return hmac.new(app.secret_key.encode(), credentials.encode(), hashlib.sha256).hexdigest()
 
 def is_logged_in():
@@ -341,7 +347,7 @@ def login():
             failures = [t for t in login_failures.get(request.remote_addr, []) if now - t < LOGIN_WINDOW_SECONDS]
             if len(failures) >= LOGIN_MAX_FAILURES:
                 flash('Too many failed attempts. Please try again later.', 'danger')
-                return render_template('login.html', version=VERSION), 429
+                return render_template('login.html', version=VERSION, two_step=bool(config().get('totp_secret'))), 429
             username = request.form['username']
             password = request.form['password']
             captcha = request.form['captcha']
@@ -350,7 +356,8 @@ def login():
                 config_ = config()
                 valid_username = hmac.compare_digest(username.encode(), str(config_['username']).encode())
                 valid_password = hmac.compare_digest(password.encode(), str(config_['password']).encode())
-                if valid_username and valid_password:
+                if valid_username and valid_password and (not config_.get('totp_secret')
+                        or security.verify_login(config_, save_config, request.form.get('otp'))):
                     login_failures.pop(request.remote_addr, None)
                     session.clear()
                     session['logged_in'] = True
@@ -372,10 +379,10 @@ def login():
                     return redirect(url_for('index', path=default_path))
                 else:
                     login_failures[request.remote_addr] = failures + [now]
-                    flash('Invalid username or password. Please try again.', 'danger')
+                    flash('Invalid username, password or code. Please try again.', 'danger')
             else:
                 flash('Invalid captcha. Please try again.', 'danger')
-        return render_template('login.html', version=VERSION)
+        return render_template('login.html', version=VERSION, two_step=bool(config().get('totp_secret')))
     else:
         # If the user is already logged in, they will be redirected to the appropriate path.
         if platform.system() == 'Linux' and os.geteuid() == 0:
@@ -387,8 +394,9 @@ def login():
                 default_path = default_path.replace('C:', '', 1)
         return redirect(url_for('index', path=default_path))
 
+@app.route('/files/check_files', methods=['POST'])
 @app.route('/files/<path:current_path>/check_files', methods=['POST'])
-def file_manager_check_files(current_path):
+def file_manager_check_files(current_path=''):
     if not is_logged_in():
         return jsonify({'success': False, 'error': 'Unauthorized'}), 401
 
@@ -968,6 +976,11 @@ def network_info():
         return redirect(url_for('login'))
     return jsonify(get_network_info())
 
+# Addresses of the application's own pages
+RESERVED_LINKS = {'index', 'login', 'logout', 'captcha', 'files', 'show', 'download', 'terminal', 'settings',
+                  'system-info', 'static', 'trash', 'shares', 'search', 'security', 'downloads', 'processes',
+                  'services', 'backups', 'unlock', 'api'}
+
 @app.route('/api/add-file-share', methods=['POST'])
 def add_file_share():
     if not is_logged_in():
@@ -987,7 +1000,12 @@ def add_file_share():
     auto_download = True if auto_download or auto_download == 'on' else False
 
     if path:
-        if not db.get_file_share(shared_url=shared_url):
+        if shared_url and shared_url.lower() in RESERVED_LINKS:
+            data = {
+                'status': False,
+                'error': 'this shared_url is used by the application'
+            }
+        elif not db.get_file_share(shared_url=shared_url):
             full_path = os.path.join('/', path.replace('/', os.sep), file_name)
             is_dir = True if os.path.isdir(full_path) else False
             random_id = gen_random_id()
@@ -995,13 +1013,14 @@ def add_file_share():
             if not name:
                 name = random_id
 
-            password = None
+            password = shares.hash_password(request.form.get('share_password'))
 
             db.add_file_share(
                 path, file_name, shared_url, is_dir, description,
                 total_allowed_requests_per_ip, total_allowed_requests,
                 total_allowed_download_and_view_per_ip, total_allowed_download_and_view,
-                name, random_id, password, auto_download
+                name, random_id, password, auto_download,
+                expires_at=shares.expiry_from_days(request.form.get('expires_days'))
             )
 
             data = {
@@ -1045,6 +1064,9 @@ def show_file_share(random_id_or_shared_url='', path2=''):
     file_share = db.get_file_share(random_id=random_id_or_shared_url, shared_url=random_id_or_shared_url)
 
     if file_share:
+        blocked = shares.gate(file_share)
+        if blocked:
+            return blocked
         if not file_share.total_allowed_download_and_view or file_share.total_allowed_download_and_view > file_share.total_download_and_view:
             if not file_share.total_allowed_download_and_view_per_ip or file_share.total_allowed_download_and_view_per_ip > len(search_in_json(file_share.download_and_view_list, {'ip': request.remote_addr})):
                 full_path = resolve_share_path(file_share, path2)
@@ -1063,6 +1085,9 @@ def download_file_share(random_id_or_shared_url='', path2=''):
     file_share = db.get_file_share(random_id=random_id_or_shared_url, shared_url=random_id_or_shared_url)
 
     if file_share:
+        blocked = shares.gate(file_share)
+        if blocked:
+            return blocked
         if not file_share.total_allowed_download_and_view or file_share.total_allowed_download_and_view > file_share.total_download_and_view:
             if not file_share.total_allowed_download_and_view_per_ip or file_share.total_allowed_download_and_view_per_ip > len(search_in_json(file_share.download_and_view_list, {'ip': request.remote_addr})):
                 full_path = resolve_share_path(file_share, path2)
@@ -1081,6 +1106,9 @@ def file_share(random_id_or_shared_url='', path2=''):
     file_share = db.get_file_share(random_id=random_id_or_shared_url, shared_url=random_id_or_shared_url)
 
     if file_share:
+        blocked = shares.gate(file_share, show_form=True)
+        if blocked:
+            return blocked
         if not file_share.total_allowed_requests or file_share.total_allowed_requests > file_share.total_requests_made:
             if not file_share.total_allowed_requests_per_ip or file_share.total_allowed_requests_per_ip > len(search_in_json(file_share.request_list, {'ip': request.remote_addr})):
                 # A single file share page has no sub paths; path2 is only used for folders
@@ -1123,12 +1151,8 @@ def delete_files():
 
     try:
         for filepath in filepaths:
-            full_path = os.path.join('/', filepath.replace('/', os.sep))
-            if os.path.isfile(full_path):
-                os.remove(full_path)
-            elif os.path.isdir(full_path):
-                shutil.rmtree(full_path)
-        flash(f'{len(filepaths)} item(s) deleted successfully!', 'success')
+            trash.move(os.path.join('/', filepath.replace('/', os.sep)))
+        flash(f'{len(filepaths)} item(s) moved to the trash.', 'success')
     except Exception as e:
         flash(f'Error deleting items: {str(e)}', 'danger')
 
@@ -1312,6 +1336,8 @@ def handle_autocomplete(data):
 def terminal():
     if not is_logged_in():
         return redirect(url_for('login'))
+    if pty_terminal.AVAILABLE:
+        return render_template('pty_terminal.html')
     if 'terminal_cwd' not in session:
         session['terminal_cwd'] = os.path.expanduser('~')
     return render_template('terminal.html', version=VERSION)
@@ -1388,6 +1414,10 @@ def apply_update():
         # Clean up temporary files
         shutil.rmtree(extract_path)
 
+        # A newer version may need more packages
+        subprocess.run([sys.executable, '-m', 'pip', 'install', '--disable-pip-version-check', '-r',
+                        os.path.join(project_root, 'requirements.txt')], timeout=600, check=False)
+
         # Restart the application
         if os.environ.get('INVOCATION_ID'):
             # Under systemd a child process dies with the service; exit with an
@@ -1399,8 +1429,16 @@ def apply_update():
     except Exception as e:
         return jsonify({'error': str(e)}), 500
 
+features.register(app, socketio, is_logged_in=is_logged_in, auth_token=auth_token, config=config,
+                  save_config=save_config)
+
 if __name__ == '__main__':
     config_ = config()
     port = int(config_['port'])
 
-    socketio.run(app, host="0.0.0.0", port=port, debug=debug, use_reloader=False)
+    https = {}
+    if config_.get('ssl_cert') and config_.get('ssl_key'):
+        https = {'certfile': config_['ssl_cert'], 'keyfile': config_['ssl_key']}
+        app.config['SESSION_COOKIE_SECURE'] = True
+
+    socketio.run(app, host="0.0.0.0", port=port, debug=debug, use_reloader=False, **https)

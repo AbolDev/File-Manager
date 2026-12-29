@@ -20,6 +20,15 @@ File-Manager is a web application designed to help you manage your files easily 
 - **Compress Files**: Zip files or folders into a compressed format.
 - **Extract Files**: Unzip compressed files and folders.
 - **System Info**: Check system details and updates.
+- **Trash**: Deleted items can be restored for 30 days.
+- **Share Links**: Passwords, expiry dates, statistics and removal.
+- **Search**: Find files by name or content.
+- **Resumable Uploads**: Big files continue after an interruption.
+- **Terminal**: A real shell that runs programs such as nano and htop.
+- **Download from URL**: Fetch files straight to the server.
+- **Processes and Services**: Stop processes and manage systemd services.
+- **Scheduled Backups**: Keep them on the server or send them to Telegram or cloud storage (rclone).
+- **Two-step Login and HTTPS**: Authenticator app codes; certificates from the `file-manager` menu.
 
 ## Installation
 

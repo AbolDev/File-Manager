@@ -240,7 +240,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
         if (filepaths.length === 0) return;
 
-        if (confirm(`Are you sure you want to delete ${filepaths.length} selected item(s)?`)) {
+        if (confirm(`Are you sure you want to move ${filepaths.length} selected item(s) to the trash?`)) {
             $.ajax({
                 url: '/delete_files',
                 type: 'POST',
@@ -338,8 +338,8 @@ document.addEventListener('DOMContentLoaded', function() {
         var itemType = $(this).data('type');
         var isDirectory = itemType === 'Directory';
         var confirmMessage = isDirectory 
-            ? `Are you sure you want to delete the directory: ${filepath}? It may contain multiple files.`
-            : `Are you sure you want to delete the file: ${filepath}?`;
+            ? `Move the directory ${filepath} and everything in it to the trash?`
+            : `Move the file ${filepath} to the trash?`;
 
         if (confirm(confirmMessage)) {
             $.ajax({
@@ -490,7 +490,7 @@ function getMimeType(filename) {
 }
 
 function updateDropdownOptions(row) {
-    var filename = $(row).find('td:first-child a').text();
+    var filename = $(row).find('td:eq(1) a').text();
     var mimeType = getMimeType(filename);
     var $dropdown = $(row).find('.dropdown-menu');
 

@@ -56,6 +56,17 @@
                             <i class="fas fa-cog"></i> Settings
                         </a>
 
+                        <div>
+                            <a href="{{ url_for('search_page', path=current_path) }}" class="btn btn-outline-primary mt-1">Search</a>
+                            <a href="{{ url_for('shares_page') }}" class="btn btn-outline-primary mt-1">Shared links</a>
+                            <a href="{{ url_for('trash_page') }}" class="btn btn-outline-primary mt-1">Trash</a>
+                            <a href="{{ url_for('downloads_page', path=current_path) }}" class="btn btn-outline-primary mt-1">Download from URL</a>
+                            <a href="{{ url_for('processes_page') }}" class="btn btn-outline-primary mt-1">Processes</a>
+                            <a href="{{ url_for('services_page') }}" class="btn btn-outline-primary mt-1">Services</a>
+                            <a href="{{ url_for('backups_page') }}" class="btn btn-outline-primary mt-1">Backups</a>
+                            <a href="{{ url_for('security_page') }}" class="btn btn-outline-primary mt-1">Two-step login</a>
+                        </div>
+
                         <h5 class="mt-3">Current Path: /{{ current_path }}</h5>
 
                         <div class="d-flex mb-3 align-items-center">
@@ -195,6 +206,14 @@
                         <label for="name">Name:</label>
                         <input type="text" class="form-control" id="name" name="name">
                     </div>
+                    <div class="form-group">
+                        <label for="share_password">Password (optional):</label>
+                        <input type="password" class="form-control" id="share_password" name="share_password" autocomplete="new-password">
+                    </div>
+                    <div class="form-group">
+                        <label for="expires_days">Expires after (days, empty for never):</label>
+                        <input type="number" class="form-control" id="expires_days" name="expires_days" min="0" step="any">
+                    </div>
                     <label for="auto_download" class="ml-3">
                         <input type="checkbox" id="auto_download" name="auto_download" checked> Auto download
                     </label>
@@ -242,7 +261,7 @@
 
         $('#file-table').on('click', '.view-btn', function(e) {
             e.preventDefault();
-            var filename = $(this).closest('tr').find('td:first-child a').text();
+            var filename = $(this).closest('tr').find('td:eq(1) a').text();
             var filepath = ({{ current_path | tojson }} + '/' + filename).replace(/^\/+/, '')
                 .split('/').map(encodeURIComponent).join('/');
             var mimeType = getMimeType(filename);
