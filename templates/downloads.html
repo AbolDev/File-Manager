@@ -1,0 +1,32 @@
+{% extends "feature_base.html" %}
+{% block title %}Download from URL{% endblock %}
+{% block head %}{% if running %}<meta http-equiv="refresh" content="3">{% endif %}{% endblock %}
+{% block content %}
+<form method="POST" action="{{ url_for('downloads_action') }}" class="mb-3">
+    <input type="url" class="form-control mb-2" name="url" placeholder="https://example.com/file.zip" required>
+    <div class="input-group mb-2">
+        <div class="input-group-prepend"><span class="input-group-text">Save in /</span></div>
+        <input type="text" class="form-control" name="path" value="{{ path }}">
+    </div>
+    <input type="text" class="form-control mb-2" name="name" placeholder="File name (optional)">
+    <button class="btn btn-primary">Download</button>
+</form>
+<table class="table table-striped table-sm">
+    {% for job in jobs %}
+    <tr>
+        <td>{{ job.target }}</td>
+        <td class="text-nowrap">{{ formatSize(job.done) }}{% if job.total %} / {{ formatSize(job.total) }}{% endif %}</td>
+        <td>{{ job.state }}</td>
+        <td>
+            {% if job.state == 'running' %}
+            <form method="POST" action="{{ url_for('downloads_action') }}">
+                <input type="hidden" name="id" value="{{ job.id }}">
+                <input type="hidden" name="path" value="{{ path }}">
+                <button class="btn btn-outline-danger btn-sm" name="action" value="cancel">Cancel</button>
+            </form>
+            {% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+</table>
+{% endblock %}

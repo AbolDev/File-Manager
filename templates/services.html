@@ -1,0 +1,25 @@
+{% extends "feature_base.html" %}
+{% block title %}Services{% endblock %}
+{% block content %}
+{% if services is none %}
+<p>This system does not use systemd, or it cannot be reached.</p>
+{% else %}
+<div class="table-responsive"><table class="table table-striped table-sm">
+    <tr><th>Service</th><th>State</th><th></th></tr>
+    {% for item in services %}
+    <tr>
+        <td><strong>{{ item.name }}</strong><br><span class="small">{{ item.description }}</span></td>
+        <td><span class="badge badge-{{ 'success' if item.active == 'active' else 'danger' if item.active == 'failed' else 'secondary' }}">{{ item.state }}</span></td>
+        <td class="text-nowrap">
+            <form method="POST" action="{{ url_for('service_action') }}">
+                <input type="hidden" name="name" value="{{ item.name }}">
+                <button class="btn btn-outline-success btn-sm" name="action" value="start">Start</button>
+                <button class="btn btn-outline-primary btn-sm" name="action" value="restart" data-confirm="Restart {{ item.name }}?">Restart</button>
+                <button class="btn btn-outline-danger btn-sm" name="action" value="stop" data-confirm="Stop {{ item.name }}?">Stop</button>
+            </form>
+        </td>
+    </tr>
+    {% endfor %}
+</table></div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,35 @@
+{% extends "feature_base.html" %}
+{% block title %}Scheduled backups{% endblock %}
+{% block content %}
+<p>Last run: {{ last }} {% if values.last_status %}({{ values.last_status }}){% endif %}{% if busy %} <span class="badge badge-info">running</span>{% endif %}</p>
+<form method="POST" action="{{ url_for('backups_action') }}">
+    <div class="form-group"><label>Folders and files to back up (one absolute path per line)</label>
+        <textarea class="form-control" name="paths" rows="3">{{ values.paths|join('\n') }}</textarea></div>
+    <div class="form-group"><label>Every how many hours (0: only by hand)</label>
+        <input type="number" class="form-control" name="interval_hours" min="0" value="{{ values.interval_hours }}"></div>
+    <div class="form-group"><label>Destination</label>
+        <select class="form-control" name="destination">
+            {% for value, label in [('local', 'This server'), ('telegram', 'Telegram bot'), ('rclone', 'Cloud storage through rclone')] %}
+            <option value="{{ value }}" {% if values.destination == value %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+        </select></div>
+    <div class="form-group"><label>Archives to keep on this server</label>
+        <input type="number" class="form-control" name="keep" min="1" value="{{ values.keep }}"></div>
+    <div class="form-group"><label>Telegram bot token {% if has_token %}(saved; empty keeps it){% endif %}</label>
+        <input type="password" class="form-control" name="telegram_token" autocomplete="new-password"></div>
+    <div class="form-group"><label>Telegram chat id</label>
+        <input type="text" class="form-control" name="telegram_chat" value="{{ values.telegram_chat }}"></div>
+    <div class="form-group"><label>rclone remote (set it up once with <code>rclone config</code> in the terminal)</label>
+        <input type="text" class="form-control" name="rclone_remote" value="{{ values.rclone_remote }}" placeholder="drive:backups"></div>
+    <button class="btn btn-primary" name="action" value="save">Save</button>
+    <button class="btn btn-success" name="action" value="run">Back up now</button>
+</form>
+{% if archives %}
+<h6 class="mt-4">Archives on this server</h6>
+<table class="table table-striped table-sm">
+    {% for item in archives %}
+    <tr><td><a href="{{ url_for('download_file', filename=folder + '/' + item.name) }}">{{ item.name }}</a></td><td>{{ formatSize(item.size) }}</td></tr>
+    {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

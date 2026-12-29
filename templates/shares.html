@@ -1,0 +1,29 @@
+{% extends "feature_base.html" %}
+{% block title %}Shared links{% endblock %}
+{% block content %}
+{% if not shares %}<p>Nothing is shared.</p>{% endif %}
+{% for share in shares|reverse %}
+<div class="border rounded p-2 mb-2">
+    <div><strong>/{{ share.path }}/{{ share.file_name }}</strong>
+        {% if share.is_dir %}<span class="badge badge-info">folder</span>{% endif %}
+        {% if share.password %}<span class="badge badge-warning">password</span>{% endif %}
+        {% if expired(share) %}<span class="badge badge-danger">expired</span>{% endif %}
+    </div>
+    <div><a href="{{ host }}{{ share.shared_url or share.random_id }}" target="_blank" rel="noopener">{{ host }}{{ share.shared_url or share.random_id }}</a></div>
+    <div class="small">
+        Created {{ when(share.created_at) }} |
+        Page visits {{ share.total_requests_made }}{% if share.total_allowed_requests %} of {{ share.total_allowed_requests }}{% endif %} |
+        Downloads {{ share.total_download_and_view }}{% if share.total_allowed_download_and_view %} of {{ share.total_allowed_download_and_view }}{% endif %} |
+        Expires {{ when(share.expires_at) or 'never' }}
+    </div>
+    <form method="POST" action="{{ url_for('shares_action') }}" class="form-inline mt-1">
+        <input type="hidden" name="random_id" value="{{ share.random_id }}">
+        <input type="password" class="form-control form-control-sm mr-1" name="password" placeholder="Password (empty: none)" autocomplete="new-password">
+        <button class="btn btn-outline-primary btn-sm mr-3" name="action" value="password">Set password</button>
+        <input type="number" class="form-control form-control-sm mr-1" name="days" placeholder="Days (empty: never)" min="0" step="any">
+        <button class="btn btn-outline-primary btn-sm mr-3" name="action" value="expiry">Set expiry</button>
+        <button class="btn btn-danger btn-sm" name="action" value="delete" data-confirm="Remove this link?">Remove link</button>
+    </form>
+</div>
+{% endfor %}
+{% endblock %}

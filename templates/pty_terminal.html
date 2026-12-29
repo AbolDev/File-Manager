@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="robots" content="noindex, nofollow">
+    <title>Terminal</title>
+    <link rel="icon" href="{{ url_for('static', filename='img/favicon.ico') }}" type="image/x-icon">
+    <link rel="stylesheet" href="{{ url_for('static', filename='vendor/xterm/xterm.css') }}">
+    <style>
+        html, body { margin: 0; height: 100%; background: #000; }
+        body { display: flex; flex-direction: column; height: 100dvh; }
+        #terminal { flex: 1; min-height: 0; padding: 4px; }
+        #keys { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: #222; }
+        #keys button, #keys a { background: #444; color: #fff; border: 0; border-radius: 4px; padding: 6px 12px; font: 14px sans-serif; text-decoration: none; }
+    </style>
+</head>
+<body>
+    <div id="keys">
+        <a href="{{ url_for('index') }}">Back</a>
+        <button data-key="&#27;">Esc</button>
+        <button data-key="&#9;">Tab</button>
+        <button data-key="&#3;">Ctrl+C</button>
+        <button data-key="&#4;">Ctrl+D</button>
+        <button data-key="&#27;[A">↑</button>
+        <button data-key="&#27;[B">↓</button>
+        <button data-key="&#27;[D">←</button>
+        <button data-key="&#27;[C">→</button>
+    </div>
+    <div id="terminal"></div>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.5.1/socket.io.min.js"></script>
+    <script src="{{ url_for('static', filename='vendor/xterm/xterm.js') }}"></script>
+    <script src="{{ url_for('static', filename='vendor/xterm/addon-fit.js') }}"></script>
+    <script src="{{ url_for('static', filename='js/pty_terminal.script.js') }}"></script>
+</body>
+</html>

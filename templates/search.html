@@ -1,0 +1,31 @@
+{% extends "feature_base.html" %}
+{% block title %}Search{% endblock %}
+{% block content %}
+<form method="GET" class="mb-3">
+    <input type="text" class="form-control mb-2" name="q" value="{{ query }}" placeholder="Text to find" required autofocus>
+    <div class="input-group mb-2">
+        <div class="input-group-prepend"><span class="input-group-text">In /</span></div>
+        <input type="text" class="form-control" name="path" value="{{ path }}">
+    </div>
+    <label class="mr-3"><input type="checkbox" name="content" {% if in_content %}checked{% endif %}> Also search inside files (up to 1 MB)</label>
+    <button class="btn btn-primary">Search</button>
+</form>
+{% if query %}
+<p>{{ results|length }} result(s){% if not complete %} (stopped early: narrow the folder or the text){% endif %}</p>
+<table class="table table-striped table-sm">
+    {% for item in results %}
+    <tr>
+        <td>
+            {% if item.is_dir %}<a href="{{ url_for('index', path=item.path) }}">/{{ item.path }}/</a>
+            {% else %}<a href="{{ url_for('download_file', filename=item.path) }}">/{{ item.path }}</a>{% endif %}
+            {% if item.line %}<br><code>{{ item.line }}</code>{% endif %}
+        </td>
+        <td class="text-nowrap">
+            <a href="{{ url_for('index', path=item.parent) }}">Open folder</a>
+            {% if not item.is_dir %} | <a href="{{ url_for('file_editor', file_path=item.path) }}">Edit</a>{% endif %}
+        </td>
+    </tr>
+    {% endfor %}
+</table>
+{% endif %}
+{% endblock %}

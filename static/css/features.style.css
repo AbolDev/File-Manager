@@ -1,0 +1,6 @@
+td { word-break: break-word; vertical-align: middle !important; }
+form.inline { display: inline-block; margin: 0 2px; }
+body.dark-mode { background: #181a1b; color: #ddd; }
+body.dark-mode .card { background: #222526; border-color: #3a3f41; }
+body.dark-mode .table, body.dark-mode pre, body.dark-mode code { color: #ddd; }
+body.dark-mode input, body.dark-mode textarea, body.dark-mode select { background: #2c3032; color: #eee; border-color: #4a5052; }

@@ -1,0 +1,29 @@
+{% extends "feature_base.html" %}
+{% block title %}Two-step login{% endblock %}
+{% block content %}
+{% if recovery %}
+    <div class="alert alert-success">Two-step login is on.</div>
+    <p><strong>Save these recovery codes now.</strong> Each works once if you lose your phone. They are not shown again.</p>
+    <pre>{% for code in recovery %}{{ code }}
+{% endfor %}</pre>
+{% elif secret %}
+    <p>Add this account to your authenticator app (Google Authenticator, Aegis, ...), then enter the code it shows.</p>
+    {% if qr %}<p><img src="{{ qr }}" alt="QR code" style="max-width: 220px;"></p>{% endif %}
+    <p>Key: <code>{{ secret }}</code><br><a href="{{ uri }}">Open in an authenticator app</a></p>
+    <form method="POST" action="{{ url_for('security_action') }}" class="form-inline">
+        <input type="text" class="form-control mr-2" name="code" placeholder="6 digit code" inputmode="numeric" required>
+        <button class="btn btn-primary" name="action" value="confirm">Turn on</button>
+    </form>
+{% elif enabled %}
+    <p>Two-step login is <strong>on</strong>. Recovery codes left: {{ left }}.</p>
+    <form method="POST" action="{{ url_for('security_action') }}" class="form-inline">
+        <input type="password" class="form-control mr-2" name="password" placeholder="Your password" required>
+        <button class="btn btn-danger" name="action" value="disable">Turn off</button>
+    </form>
+{% else %}
+    <p>Ask for a code from your phone in addition to the password when logging in.</p>
+    <form method="POST" action="{{ url_for('security_action') }}">
+        <button class="btn btn-primary" name="action" value="start">Set up</button>
+    </form>
+{% endif %}
+{% endblock %}
