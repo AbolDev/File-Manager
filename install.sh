@@ -46,22 +46,29 @@ else
 fi
 echo "The OS release is: $release"
 
+# Only install what is missing; never upgrade the whole system
 install_dependencies() {
+    if command -v git > /dev/null && command -v curl > /dev/null && command -v jq > /dev/null \
+        && python3 -c 'import venv, ensurepip' 2> /dev/null; then
+        echo -e "${green}System packages are already installed.${plain}"
+        return
+    fi
+
     case "${release}" in
     ubuntu | debian)
-        apt-get update && apt-get install -y git screen python3-venv curl jq
+        apt-get update && apt-get install -y --no-install-recommends git ca-certificates python3-venv curl jq
         ;;
     centos | almalinux | rocky | oracle)
-        yum -y update && yum install -y git screen python3-venv curl jq
+        yum install -y git python3 curl jq
         ;;
     fedora)
-        dnf -y update && dnf install -y git screen python3-venv curl jq
+        dnf install -y git python3 curl jq
         ;;
     arch | manjaro)
-        pacman -Syu && pacman -Syu --noconfirm git screen python-virtualenv curl jq
+        pacman -S --noconfirm --needed git python curl jq || pacman -Syu --noconfirm --needed git python curl jq
         ;;
     opensuse-tumbleweed)
-        zypper refresh && zypper install -y git screen python3-virtualenv curl jq
+        zypper install -y git python3 curl jq
         ;;
     *)
         echo -e "${red}Your operating system is not supported by this script.${plain}\n"
@@ -75,7 +82,15 @@ install_dependencies() {
         echo "- OpenSUSE Tumbleweed"
         exit 1
         ;;
-    esac
+    esac || exit 1
+}
+
+port_in_use() {
+    if command -v ss > /dev/null; then
+        [[ -n $(ss -ltnH "sport = :$1") ]]
+    else
+        (exec 3<> "/dev/tcp/127.0.0.1/$1") 2> /dev/null
+    fi
 }
 
 get_user_input() {
@@ -115,7 +130,7 @@ get_user_input() {
                     continue
                 fi
 
-                if lsof -i:$port > /dev/null; then
+                if port_in_use "$port"; then
                     echo -e "${red}Port ${port} is in use. Please enter another port.${plain}"
                 else
                     break
@@ -149,7 +164,7 @@ install_file_manager() {
     fi
 
     echo -e "${green}Cloning the File-Manager repository...${plain}"
-    if ! git clone https://github.com/AbolDev/File-Manager.git; then
+    if ! git clone --depth 1 https://github.com/AbolDev/File-Manager.git; then
         echo -e "${red}Cloning failed.${plain}"
         if [[ -n "$backup_dir" ]]; then
             rm -rf /usr/local/File-Manager
@@ -172,29 +187,28 @@ install_file_manager() {
     fi
     chmod 600 config.json
 
+    # Ask the questions first, so nobody has to wait for the downloads
+    echo -e "${green}Configuring File Manager...${plain}"
+    get_user_input
+
+    # Reuse the environment of the previous installation if it still works
+    if [[ -n "$backup_dir" && -d "$backup_dir/myenv" ]] && "$backup_dir/myenv/bin/python3" -c '' 2> /dev/null; then
+        mv "$backup_dir/myenv" myenv
+    fi
+
     # Set up virtual environment
     echo -e "${green}Setting up virtual environment...${plain}"
     python3 -m venv myenv
     source myenv/bin/activate
+    # Left over from older versions; it breaks the terminal's WebSocket
+    pip uninstall -y --disable-pip-version-check gevent-websocket > /dev/null 2>&1
 
     # Install the required dependencies
     echo -e "${green}Installing dependencies...${plain}"
-    pip install -r requirements.txt
-
-    # Get user input for config.json
-    echo -e "${green}Configuring File Manager...${plain}"
-    get_user_input
-
-    # Start the web application
-    echo -e "${green}Starting the web application...${plain}"
-    sed -i 's/\r$//' start-app.sh
-    bash start-app.sh
-
-    # Get public IP address
-    server_ip=$(curl -s ifconfig.me)
-
-    echo -e "${green}File Manager installation finished, it is up and running now...${plain}"
-    echo -e "Open your web browser and navigate to http://${server_ip}:${port} to access the application."
+    if ! pip install --disable-pip-version-check --prefer-binary -r requirements.txt; then
+        echo -e "${red}Installing the dependencies failed. Run the installer again.${plain}"
+        exit 1
+    fi
 }
 
 create_systemd_service() {
@@ -220,7 +234,7 @@ EOF
     # Reload systemd, enable and start the service
     systemctl daemon-reload
     systemctl enable file-manager.service
-    systemctl start file-manager.service
+    systemctl restart file-manager.service
 
     echo -e "${green}File Manager service created and enabled to start on boot.${plain}"
 }
@@ -228,116 +242,21 @@ EOF
 create_file_manager_command() {
     echo -e "${green}Creating 'file-manager' command...${plain}"
 
-    # Create the file-manager script directly in /usr/local/bin/
-    cat <<EOF > /usr/local/bin/file-manager
+    # The menu lives in the installation folder, so updates reach it too
+    cat <<'EOF' > /usr/local/bin/file-manager
 #!/bin/bash
-
-config_file="/usr/local/File-Manager/config.json"
-
-while true; do
-    # Check service status
-    # Uncomment the next lines if you want to display service status
-    # if systemctl is-active --quiet file-manager.service; then
-    #     status="\e[32mRunning\e[0m"  # Green color for active
-    # else
-    #     status="\e[31mStopped\e[0m"  # Red color for inactive
-    # fi
-
-    # For now, always assume the service is running
-    status="\e[32mRunning\e[0m"
-
-    username=\$(jq -r '.username' \$config_file)
-    password=\$(jq -r '.password' \$config_file)
-    port=\$(jq -r '.port' \$config_file)
-
-    echo ""
-    echo -e "File Manager Status: \$status"
-    echo "Username: \$username"
-    echo "Password: \$password"
-    echo "Port: \$port"
-    echo ""
-    echo "Options:"
-    echo "1- Start File Manager"
-    echo "2- Stop File Manager"
-    echo "3- Restart File Manager"
-    echo "4- Change Username"
-    echo "5- Change Password"
-    # echo "6- Change Port"
-    echo "0- Exit"
-
-    read -p "Choose an option: " option
-
-    case \$option in
-        1)
-            if ! systemctl is-active --quiet file-manager.service; then
-                systemctl start file-manager.service
-                echo -e "\e[32mFile Manager started successfully.\e[0m"
-            else
-                echo -e "\e[33mFile Manager is already running.\e[0m"
-            fi
-            ;;
-        2)
-            if systemctl is-active --quiet file-manager.service; then
-                systemctl stop file-manager.service
-                echo -e "\e[32mFile Manager stopped successfully.\e[0m"
-            else
-                echo -e "\e[33mFile Manager is already stopped.\e[0m"
-            fi
-            ;;
-        3)
-            systemctl restart file-manager.service
-            echo -e "\e[32mFile Manager restarted successfully.\e[0m"
-            ;;
-        4)
-            read -p "Enter new username: " new_username
-            jq --arg new_username "\$new_username" '.username=\$new_username' \$config_file > config.tmp && mv config.tmp \$config_file && chmod 600 \$config_file
-            echo -e "\e[32mUsername changed successfully.\e[0m"
-            ;;
-        5)
-            read -p "Enter new password: " new_password
-            jq --arg new_password "\$new_password" '.password=\$new_password' \$config_file > config.tmp && mv config.tmp \$config_file && chmod 600 \$config_file
-            echo -e "\e[32mPassword changed successfully.\e[0m"
-            ;;
-        # 6)
-        #     while true; do
-        #         read -p "Enter new port: " new_port
-        #         if [[ ! \$new_port =~ ^[0-9]+$ ]]; then
-        #             echo -e "\e[31mInvalid port number. Please enter a valid number.\e[0m"
-        #             continue
-        #         fi
-        #         if lsof -i:\$new_port > /dev/null; then
-        #             echo -e "\e[31mPort \$new_port is in use. Please enter another port.\e[0m"
-        #         else
-        #             # Stop the current running app
-        #             echo -e "\e[32mStopping File Manager...\e[0m"
-        #             systemctl stop file-manager.service
-
-        #             # Update port in config file
-        #             jq --arg new_port "\$new_port" '.port=\$new_port' \$config_file > config.tmp && mv config.tmp \$config_file
-
-        #             # Restart the app
-        #             echo -e "\e[32mStarting File Manager...\e[0m"
-        #             systemctl start file-manager.service
-        #             echo -e "\e[32mPort changed and File Manager restarted successfully.\e[0m"
-        #             break
-        #         fi
-        #     done
-        #     ;;
-        0)
-            echo "Exiting..."
-            exit 0
-            ;;
-        *)
-            echo "Invalid option. Please try again."
-            ;;
-    esac
-done
+exec bash /usr/local/File-Manager/file-manager.sh "$@"
 EOF
-
-    # Make the script executable
     chmod +x /usr/local/bin/file-manager
 
     echo -e "${green}Command 'file-manager' created successfully. You can now run 'file-manager' to access the management menu.${plain}"
+}
+
+show_result() {
+    local server_ip
+    server_ip=$(curl -s --max-time 5 ifconfig.me)
+    echo -e "${green}File Manager installation finished, it is up and running now...${plain}"
+    echo -e "Open your web browser and navigate to http://${server_ip:-<server_ip>}:${port} to access the application."
 }
 
 echo -e "${green}Running...${plain}"
@@ -345,3 +264,4 @@ install_dependencies
 install_file_manager
 create_systemd_service
 create_file_manager_command
+show_result

@@ -41,13 +41,21 @@ If you want to keep the default values, just press Enter when prompted.
 
 ## Usage
 
-Once the installation is complete, the application will be running in a screen session. Open your web browser and navigate to:
+Once the installation is complete, the application will be running as a systemd service. Open your web browser and navigate to:
 
 ```
 http://<server_ip>:<port>
 ```
 
 Replace `<server_ip>` with your server's public IP address and `<port>` with the port you specified during installation.
+
+## Management
+
+Run `sudo file-manager` for a menu to start, stop and update the application, read its logs, change the username, password or port, back up the settings and uninstall it.
+
+```bash
+sudo file-manager status
+```
 
 ## Recommended OS
 

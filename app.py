@@ -1,13 +1,18 @@
+# Must run before other imports: lets one user's slow request or terminal
+# command wait without freezing the server for everyone else
+from gevent import monkey
+monkey.patch_all()
+
 from datetime import datetime, timedelta
+import getpass
 import json
+import signal
 import os
-import random
 import secrets
 import shutil
 import time
 import platform
 import requests
-import random
 import string
 import sqlite3
 import sys
@@ -19,9 +24,6 @@ from urllib.parse import urlsplit
 from flask import Flask, render_template, request, redirect, url_for, flash, send_file, session, jsonify
 from flask_socketio import SocketIO, emit
 from captcha.image import ImageCaptcha
-
-from gevent import pywsgi
-from geventwebsocket.handler import WebSocketHandler
 
 import db
 
@@ -162,7 +164,7 @@ def get_dir(path):
                 mod_time_timestamp = None
 
             if entry.is_file():
-                size = os.path.getsize(entry.path)
+                size = entry.stat().st_size
                 mimetype = get_file_mimetype(entry.name)
                 details.append({
                     'name': entry.name,
@@ -174,8 +176,13 @@ def get_dir(path):
                     'mod_time': mod_time.strftime('%Y-%m-%d %H:%M:%S') if mod_time_timestamp else 'Unknown'
                 })
             elif entry.is_dir():
-                subdir_count = sum([1 for _ in os.scandir(entry.path) if _.is_dir()])
-                file_count = sum([1 for _ in os.scandir(entry.path) if _.is_file()])
+                subdir_count = file_count = 0
+                with os.scandir(entry.path) as children:
+                    for child in children:
+                        if child.is_dir():
+                            subdir_count += 1
+                        elif child.is_file():
+                            file_count += 1
                 details.append({
                     'name': entry.name,
                     'is_dir': True,
@@ -213,7 +220,7 @@ def create_directory(full_path, directory_name):
 
 def check_version():
     try:
-        response = requests.get("https://raw.githubusercontent.com/AbolDev/File-Manager/main/VERSION")
+        response = requests.get("https://raw.githubusercontent.com/AbolDev/File-Manager/main/VERSION", timeout=5)
         response.raise_for_status()
         latest_version = response.text.strip()
         
@@ -1181,7 +1188,7 @@ def get_prompt():
     if platform.system() == 'Windows':
         return f"{current_dir}> "
     else:
-        user = os.getlogin()
+        user = getpass.getuser()  # os.getlogin() fails when run as a service
         host = platform.node()
         home = os.path.expanduser('~')
         display_dir = current_dir.replace(home, '~') if current_dir.startswith(home) else current_dir
@@ -1255,9 +1262,18 @@ def run_command(command: str):
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            cwd=current_dir
+            cwd=current_dir,
+            start_new_session=True
         )
-        stdout, stderr = process.communicate(timeout=30)
+        try:
+            stdout, stderr = process.communicate(timeout=30)
+        except subprocess.TimeoutExpired:
+            if platform.system() == 'Windows':
+                process.kill()
+            else:
+                os.killpg(process.pid, signal.SIGKILL)
+            process.communicate()
+            raise
         if stderr:
             return stderr
 
@@ -1311,7 +1327,7 @@ def check_update():
             current_version = f.read().strip()
 
         # Get latest version from GitHub
-        response = requests.get('https://raw.githubusercontent.com/AbolDev/File-Manager/main/VERSION')
+        response = requests.get('https://raw.githubusercontent.com/AbolDev/File-Manager/main/VERSION', timeout=10)
         response.raise_for_status()
         latest_version = response.text.strip()
 
@@ -1339,7 +1355,7 @@ def apply_update():
 
         # Download the latest release as a zip file
         repo_url = 'https://github.com/AbolDev/File-Manager/archive/refs/heads/main.zip'
-        response = requests.get(repo_url)
+        response = requests.get(repo_url, timeout=60)
         response.raise_for_status()
 
         # Extract the zip file
