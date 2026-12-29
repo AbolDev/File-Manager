@@ -1,0 +1,5 @@
+config.json
+file-manager.db
+file-manager.db.backup
+myenv/
+__pycache__/

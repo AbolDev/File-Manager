@@ -26,7 +26,7 @@ File-Manager is a web application designed to help you manage your files easily 
 To install and run the File-Manager project, execute the following command:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/AbolDev/File-Manager/master/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/AbolDev/File-Manager/main/install.sh)
 ```
 
 ## Configuration

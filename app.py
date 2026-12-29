@@ -104,13 +104,22 @@ login_failures = {}   # ip -> times of recent failed logins
 captchas = {}         # id -> answer, kept on the server and usable once
 
 def config():
+    if not os.path.exists("config.json"):
+        # First run: config.json is not in the repository, so updates never overwrite it
+        shutil.copyfile("config.default.json", "config.json")
+        os.chmod("config.json", 0o600)
+
     with open("config.json", "rb") as file:
         file_content = file.read()
 
         config = json.loads(file_content)
         return config
 
-VERSION = config().get("version")
+def read_version():
+    with open("VERSION", "r") as file:
+        return file.read().strip()
+
+VERSION = read_version()
 
 def auth_token():
     """Changes with the username or password, which ends every older session."""
@@ -204,10 +213,9 @@ def create_directory(full_path, directory_name):
 
 def check_version():
     try:
-        response = requests.get("https://raw.githubusercontent.com/AbolDev/File-Manager/refs/heads/main/config.json")
+        response = requests.get("https://raw.githubusercontent.com/AbolDev/File-Manager/main/VERSION")
         response.raise_for_status()
-        data = response.json()
-        latest_version = data.get("version")
+        latest_version = response.text.strip()
         
         if VERSION < latest_version:
             return True, latest_version
@@ -1290,7 +1298,7 @@ def terminal():
         return redirect(url_for('login'))
     if 'terminal_cwd' not in session:
         session['terminal_cwd'] = os.path.expanduser('~')
-    return render_template('terminal.html', version=config().get("version"))
+    return render_template('terminal.html', version=VERSION)
 
 @app.route('/api/check-update', methods=['GET'])
 def check_update():
@@ -1303,7 +1311,7 @@ def check_update():
             current_version = f.read().strip()
 
         # Get latest version from GitHub
-        response = requests.get('https://raw.githubusercontent.com/AbolDev/File-Manager/master/VERSION')
+        response = requests.get('https://raw.githubusercontent.com/AbolDev/File-Manager/main/VERSION')
         response.raise_for_status()
         latest_version = response.text.strip()
 
@@ -1330,7 +1338,7 @@ def apply_update():
                 raise Exception("Could not find project root containing app.py")
 
         # Download the latest release as a zip file
-        repo_url = 'https://github.com/AbolDev/File-Manager/archive/refs/heads/master.zip'
+        repo_url = 'https://github.com/AbolDev/File-Manager/archive/refs/heads/main.zip'
         response = requests.get(repo_url)
         response.raise_for_status()
 
@@ -1340,7 +1348,7 @@ def apply_update():
         zip_file.extractall(extract_path)
         zip_file.close()
 
-        # Find the extracted folder (e.g., File-Manager-master)
+        # Find the extracted folder (e.g., File-Manager-main)
         extracted_folder = os.path.join(extract_path, os.listdir(extract_path)[0])
 
         # Backup critical files (e.g., database)
@@ -1352,16 +1360,7 @@ def apply_update():
         for item in os.listdir(extracted_folder):
             src = os.path.join(extracted_folder, item)
             dst = os.path.join(project_root, item)
-            if item == 'file-manager.db':
-                continue
-            if item == 'config.json' and os.path.exists(dst):
-                # Keep the username, password and port; take only the new version
-                with open(src, 'rb') as file:
-                    new_version = json.load(file).get('version')
-                config_ = config()
-                config_['version'] = new_version
-                with open(dst, 'w') as file:
-                    json.dump(config_, file)
+            if item in ('config.json', 'file-manager.db'):
                 continue
             if os.path.isdir(src):
                 if os.path.exists(dst):
@@ -1374,6 +1373,10 @@ def apply_update():
         shutil.rmtree(extract_path)
 
         # Restart the application
+        if os.environ.get('INVOCATION_ID'):
+            # Under systemd a child process dies with the service; exit with an
+            # error so that Restart=on-failure starts the new version
+            os._exit(1)
         python = sys.executable
         subprocess.Popen([python, os.path.join(project_root, 'app.py')])
         os._exit(0)  # Terminate the current process

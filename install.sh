@@ -138,14 +138,39 @@ get_user_input() {
 install_file_manager() {
     # Clone the repository
     cd /usr/local/
+    local backup_dir=""
     if [[ -d "File-Manager" ]]; then
-        echo -e "${yellow}File-Manager directory already exists. Removing...${plain}"
-        rm -rf File-Manager
+        # Keep the old installation: it holds the settings and the shared links
+        backup_dir="/usr/local/File-Manager.backup-$(date +%Y%m%d-%H%M%S)"
+        echo -e "${yellow}File-Manager directory already exists. Moving it to ${backup_dir}${plain}"
+        systemctl stop file-manager.service 2>/dev/null
+        mv File-Manager "$backup_dir" || exit 1
+        chmod 700 "$backup_dir"
     fi
 
     echo -e "${green}Cloning the File-Manager repository...${plain}"
-    git clone https://github.com/AbolDev/File-Manager.git
+    if ! git clone https://github.com/AbolDev/File-Manager.git; then
+        echo -e "${red}Cloning failed.${plain}"
+        if [[ -n "$backup_dir" ]]; then
+            rm -rf /usr/local/File-Manager
+            mv "$backup_dir" /usr/local/File-Manager
+            systemctl start file-manager.service
+        fi
+        exit 1
+    fi
     cd File-Manager
+
+    # Bring back the settings and shared links of the previous installation
+    if [[ -n "$backup_dir" && -f "$backup_dir/config.json" ]]; then
+        cp "$backup_dir/config.json" config.json
+    else
+        cp config.default.json config.json
+    fi
+    if [[ -n "$backup_dir" && -f "$backup_dir/file-manager.db" ]]; then
+        cp "$backup_dir/file-manager.db" file-manager.db
+        chmod 600 file-manager.db
+    fi
+    chmod 600 config.json
 
     # Set up virtual environment
     echo -e "${green}Setting up virtual environment...${plain}"
