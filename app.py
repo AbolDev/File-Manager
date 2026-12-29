@@ -183,6 +183,23 @@ def gen_random_id(len_ = 16):
         random_id = ''.join(random.choices(characters, k=len_))
     return random_id
 
+def resolve_share_path(file_share, path2):
+    """Return the real path requested through a share, or None if it is outside the share."""
+    base_path = os.path.join('/', file_share.path.replace('/', os.sep))
+    shared_root = os.path.realpath(os.path.join(base_path, file_share.file_name))
+
+    if file_share.is_dir:
+        full_path = os.path.realpath(os.path.join(shared_root, path2.lstrip('/')))
+        try:
+            inside = os.path.commonpath([shared_root, full_path]) == shared_root
+        except ValueError:  # Different drives on Windows
+            inside = False
+        return full_path if inside else None
+
+    # A single file share only gives access to that file (the URL carries its name)
+    full_path = os.path.realpath(os.path.join(base_path, path2.lstrip('/')))
+    return full_path if full_path == shared_root else None
+
 @app.context_processor
 def utility_processor():
     return dict(formatSize=formatSize)
@@ -955,14 +972,12 @@ def show_file_share(random_id_or_shared_url='', path2=''):
     if file_share:
         if not file_share.total_allowed_download_and_view or file_share.total_allowed_download_and_view > file_share.total_download_and_view:
             if not file_share.total_allowed_download_and_view_per_ip or file_share.total_allowed_download_and_view_per_ip > len(search_in_json(file_share.download_and_view_list, {'ip': request.remote_addr})):
-                if file_share.is_dir:
-                    full_path = os.path.join('/', file_share.path.replace('/', os.sep), file_share.file_name, path2)
-                else:
-                    full_path = os.path.join('/', file_share.path.replace('/', os.sep), path2).strip('\\').replace('\\\\', '\\').replace('//', '/').replace('/', os.sep)
-                full_path = os.path.normpath(full_path)
+                full_path = resolve_share_path(file_share, path2)
+                if full_path is None:
+                    return '', 403
 
                 db.update_download_list_to_file_share(file_share.random_id, {'ip': request.remote_addr, 'time': get_current_time_millis()})
-                return send_file(full_path, mimetype=get_file_mimetype(full_path), as_attachment=False)
+                return send_file(full_path, mimetype=get_file_mimetype(path2), as_attachment=False, download_name=os.path.basename(path2))
 
     return '', 403
 
@@ -975,14 +990,12 @@ def download_file_share(random_id_or_shared_url='', path2=''):
     if file_share:
         if not file_share.total_allowed_download_and_view or file_share.total_allowed_download_and_view > file_share.total_download_and_view:
             if not file_share.total_allowed_download_and_view_per_ip or file_share.total_allowed_download_and_view_per_ip > len(search_in_json(file_share.download_and_view_list, {'ip': request.remote_addr})):
-                if file_share.is_dir:
-                    full_path = os.path.join('/', file_share.path.replace('/', os.sep), file_share.file_name, path2)
-                else:
-                    full_path = os.path.join('/', file_share.path.replace('/', os.sep), path2).strip('\\').replace('\\\\', '\\').replace('//', '/').replace('/', os.sep)
-                full_path = os.path.normpath(full_path)
+                full_path = resolve_share_path(file_share, path2)
+                if full_path is None:
+                    return '', 403
 
                 db.update_download_list_to_file_share(file_share.random_id, {'ip': request.remote_addr, 'time': get_current_time_millis()})
-                return send_file(full_path, as_attachment=True)
+                return send_file(full_path, as_attachment=True, download_name=os.path.basename(path2))
 
     return '', 403
 
@@ -995,8 +1008,13 @@ def file_share(random_id_or_shared_url='', path2=''):
     if file_share:
         if not file_share.total_allowed_requests or file_share.total_allowed_requests > file_share.total_requests_made:
             if not file_share.total_allowed_requests_per_ip or file_share.total_allowed_requests_per_ip > len(search_in_json(file_share.request_list, {'ip': request.remote_addr})):
-                full_path = os.path.join('/', file_share.path, file_share.file_name, path2).strip('\\').replace('\\\\', '\\').replace('//', '/').replace('/', os.sep)
-                full_path = os.path.normpath(full_path)
+                # A single file share page has no sub paths; path2 is only used for folders
+                if file_share.is_dir:
+                    full_path = resolve_share_path(file_share, path2)
+                else:
+                    full_path = resolve_share_path(file_share, file_share.file_name) if not path2 else None
+                if full_path is None:
+                    return '', 403
 
                 if file_share.is_dir:
                     if not os.path.exists(full_path):
@@ -1005,9 +1023,9 @@ def file_share(random_id_or_shared_url='', path2=''):
                     files = get_dir(full_path)
                 else:
                     if file_share.auto_download:
-                        return send_file(full_path, as_attachment=True)
+                        return send_file(full_path, as_attachment=True, download_name=file_share.file_name)
                     else:
-                        files = [get_file_details(full_path)]
+                        files = [dict(get_file_details(full_path) or {}, name=file_share.file_name)]
 
                 db.update_request_list_to_file_share(file_share.random_id, {'ip': request.remote_addr, 'time': get_current_time_millis()})
                 return render_template('file_share.html', files=files, random_id_or_shared_url=random_id_or_shared_url, path2=path2, version=VERSION, name=file_share.name)
@@ -1226,6 +1244,9 @@ def check_update():
 
 @app.route('/api/apply-update', methods=['POST'])
 def apply_update():
+    if not session.get('logged_in'):
+        return jsonify({'success': False, 'error': 'Unauthorized'}), 401
+
     try:
         # Get the absolute path of the project root (where app.py is located)
         project_root = os.path.dirname(os.path.abspath(__file__))
